@@ -6,7 +6,7 @@ from lm.tokenization.bpe import Tokenizer
 import torch
 import torch.nn.functional as F
 
-_silent_tokens = [2316, 1902]
+_silent_tokens = [2316, 1902, 3548, 1467, 5722, 2382]
 
 
 def _checkpoints_dir() -> Path:

@@ -1,12 +1,10 @@
+# MikeGPT
+mikegpt.com
 <p align="center">
   <img src="static/images/mikegpt-chat.png" alt="MikeGPT" width="700">
 </p>
 
-# MikeGPT
-
-A from-scratch transformer language model trained on 10 years of personal iMessages, with an interactive RL training interface for hands-on alignment and an operations dashboard for monitoring training and system performance. 
-
-A public instance is running at mikegpt.com.
+An effort to instill my taste in speaking (or lack of!) into sand. Pre-training a transformer model on nothing but every text I've sent in the past decade. 
 
 ## Setup
 
