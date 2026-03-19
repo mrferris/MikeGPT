@@ -13,6 +13,7 @@ from flask import (
 )
 from functools import wraps
 from model import Model
+import config
 import os
 import argparse
 import json
@@ -703,6 +704,37 @@ def drive():
 @app.route("/admin")
 def admin():
     return send_from_directory("static", "admin.html")
+
+
+@app.route("/api/config", methods=["GET"])
+def get_user_config():
+    cfg = config.get_config()
+    return jsonify(
+        {
+            "name": cfg.get("name"),
+            "onboarded": bool(cfg.get("name")),
+            "app_name": config.app_name(cfg),
+        }
+    )
+
+
+@app.route("/api/onboard", methods=["POST"])
+def onboard():
+    data = request.get_json(silent=True) or {}
+    raw = data.get("name", "")
+    # Keep letters/spaces/hyphens/apostrophes, collapse whitespace, cap length.
+    name = "".join(c for c in raw if c.isalpha() or c in " -'").strip()
+    name = " ".join(name.split())[:40]
+    if not name:
+        return jsonify({"error": "A first name is required."}), 400
+    cfg = config.set_name(name)
+    return jsonify(
+        {
+            "name": cfg.get("name"),
+            "onboarded": True,
+            "app_name": config.app_name(cfg),
+        }
+    )
 
 
 @app.route("/<path:path>")
