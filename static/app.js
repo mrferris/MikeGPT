@@ -1,7 +1,10 @@
-// MikeGPT Frontend
+// YouGPT Frontend
 
 const API_URL = window.location.origin;  // Use same origin as the page
 const SESSION_ID = 'session_' + Date.now();
+
+// Product name, populated from /api/config on load ("<Name>GPT" or "YouGPT")
+let APP_NAME = 'YouGPT';
 
 let conversationHistory = '';
 let lastUserMessageElement = null;
@@ -27,6 +30,17 @@ function updateTime() {
 
 updateTime();
 setInterval(updateTime, 60000);
+
+// Apply the product name to every branding touchpoint
+function applyBranding(appName) {
+    document.title = appName;
+    const profileName = document.querySelector('.profile-name');
+    if (profileName) profileName.textContent = appName;
+    const headerTitle = document.getElementById('header-title');
+    if (headerTitle) headerTitle.textContent = appName;
+    const chatTab = document.querySelector('.mobile-tab[data-tab="chat"]');
+    if (chatTab) chatTab.textContent = `Talk to ${appName}`;
+}
 
 // Reaction mapping
 const REACTIONS = {
@@ -434,6 +448,15 @@ if (replayParam) {
     autoStartConversation();
 }
 
+// Initialize: fetch user config and apply name-driven branding
+fetch('/api/config')
+    .then(res => res.json())
+    .then(data => {
+        APP_NAME = data.app_name || 'YouGPT';
+        applyBranding(APP_NAME);
+    })
+    .catch(err => console.error('Failed to fetch config:', err));
+
 // Initialize: fetch checkpoint count for badge
 fetch('/api/checkpoints')
     .then(res => res.json())
@@ -555,7 +578,7 @@ function showCheckpointScreen() {
 function hideCheckpointScreen() {
     document.getElementById('checkpoint-screen').classList.remove('visible');
     document.getElementById('chat-screen').style.display = 'flex';
-    document.getElementById('header-title').textContent = 'MikeGPT';
+    document.getElementById('header-title').textContent = APP_NAME;
     document.querySelector('.phone-container').classList.remove('checkpoint-visible');
 }
 
