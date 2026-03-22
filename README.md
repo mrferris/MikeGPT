@@ -41,13 +41,16 @@ MikeRL is an interactive token tree explorer for reinforcement learning. Navigat
 
 ## Data Dashboard
 
-Extract and curate iMessage training data:
+iMessage extraction is served by the main app. Pass a `chat.db` with `--db`
+(defaults to `~/Library/Messages/chat.db`):
 
 ```bash
-python data_dashboard.py --db ~/Library/Messages/chat.db
+python app.py --checkpoint checkpoints/pretrained.pt --db ~/Library/Messages/chat.db
 ```
 
-Open [http://localhost:5001](http://localhost:5001) to browse conversations, select training data, and export to `data/text_data/`.
+The data endpoints live under `/api/data/*` (`/api/data/conversations`,
+`/api/data/conversation/<contact_id>`, `/api/data/generate-dataset`) and export
+training data to `data/text_data/`.
 
 ## Train a Tokenizer
 
