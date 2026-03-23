@@ -596,7 +596,8 @@
         let chartDims = { totalWidth: 0, margin: null };
         let labelsVisible = false;  // SHOW/HIDE contact labels; widens the left gutter when on
         const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
-        const CHART_MARGIN_TOP = 20, CHART_MARGIN_RIGHT = 28;
+        const CHART_MARGIN_TOP = 20, CHART_MARGIN_RIGHT = 28, CHART_MARGIN_BOTTOM = 60;
+        let chartPlotHeight = 0;   // plot area height (rows), without margins — for detail push-down
 
         // Contact-label gutter: a fixed width tuned to phone numbers (~84px + gap + pad).
         // Labels that don't fit are truncated with an ellipsis (pixel-measured), so one
@@ -768,6 +769,7 @@
             const height = Math.max(300, conversations.length * 34);
             chartDims = { totalWidth, margin };
             lastChartWidth = totalWidth;
+            chartPlotHeight = height;   // remember base height for detail push-down
 
             // Create SVG
             const svg = d3.select('#chart')
@@ -1032,11 +1034,20 @@
             const domain = yScaleGlobal.domain();
             const clickedIndex = domain.indexOf(contactId);
 
+            // Push everything below the clicked row down by detailHeight: the rows below,
+            // the bottom time axis, and (by growing the SVG) the page itself — so the
+            // Generate button and page flow move down too, instead of overlapping.
             svgElement.selectAll('.contact-row')
                 .filter((d, i) => i > clickedIndex)
                 .transition()
                 .duration(300)
                 .attr('transform', d => `translate(0, ${detailHeight})`);
+
+            svgElement.select('.axis-bottom')
+                .attr('transform', `translate(0, ${chartPlotHeight + detailHeight})`);
+
+            d3.select('#chart').select('svg')
+                .attr('height', chartPlotHeight + CHART_MARGIN_TOP + CHART_MARGIN_BOTTOM + detailHeight);
 
             const detailForeignObject = svgElement.append('foreignObject')
                 .attr('class', 'detail-foreign-object')
@@ -1231,6 +1242,11 @@
             svgElement.selectAll('.contact-row')
                 .transition().duration(300)
                 .attr('transform', 'translate(0, 0)');
+            // Collapse the push-down: bottom axis and SVG height back to base.
+            svgElement.select('.axis-bottom')
+                .attr('transform', `translate(0, ${chartPlotHeight})`);
+            d3.select('#chart').select('svg')
+                .attr('height', chartPlotHeight + CHART_MARGIN_TOP + CHART_MARGIN_BOTTOM);
             currentDetailContact = null;
             currentDetailRowData = null;
             currentMessages = [];
