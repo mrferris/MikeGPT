@@ -1358,15 +1358,12 @@ def serve_static(path):
 if __name__ == "__main__":
     arguments = argparse.ArgumentParser(description="Run MikeGPT")
 
-    default_checkpoint = os.path.join(
-        os.environ.get("CHECKPOINTS_DIR", "checkpoints"),
-        "pretrained.pt",
-    )
     arguments.add_argument(
         "--checkpoint",
         type=str,
-        default=default_checkpoint,
-        help="File from which to load model checkpoint (default: $CHECKPOINTS_DIR/pretrained.pt)",
+        default=None,
+        help="Model checkpoint to load for chat/inference. Optional: without it the "
+        "server boots model-less (onboarding + data dashboard work; chat is disabled).",
     )
     arguments.add_argument(
         "--admin-password",
@@ -1391,7 +1388,14 @@ if __name__ == "__main__":
     print(f"📂 iMessage database(s): {', '.join(DB_PATHS)}")
 
     ADMIN_PASSWORD = args.admin_password
-    model = Model(checkpoint_path=args.checkpoint)
+    if args.checkpoint:
+        model = Model(checkpoint_path=args.checkpoint)
+        print(f"🧠 Model loaded from {args.checkpoint}")
+    else:
+        print(
+            "🧠 No --checkpoint given; booting model-less "
+            "(onboarding + data dashboard work; chat is disabled)."
+        )
 
     # Create static folder if it doesn't exist
     os.makedirs("static", exist_ok=True)

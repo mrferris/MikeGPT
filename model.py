@@ -45,8 +45,6 @@ class Model:
         load_checkpoint(
             checkpoint_path,
             self.model,
-            None,
-            self.device,
         )
 
         self.trainable_model = TrainableModel(model=self.model)

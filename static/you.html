@@ -1,0 +1,1336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>You</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --bg: #FFFFFF;          /* pure white */
+            --ink: #0A0A0A;         /* near-black */
+            --muted: #B8B2A7;       /* warm placeholder gray */
+            --rule: rgba(18, 16, 12, 0.16);
+            --rule-active: rgba(18, 16, 12, 0.85);
+            /* dashboard (monochrome, muted) */
+            --sub: rgba(10, 10, 10, 0.42);
+            --panel-border: rgba(10, 10, 10, 0.12);
+            --row-line: rgba(10, 10, 10, 0.07);
+        }
+
+        html, body { height: 100%; }
+        /* The page itself never scrolls sideways; the timeline scrolls inside #chart. */
+        html, body { overflow-x: hidden; max-width: 100%; }
+
+        body {
+            background: var(--bg);
+            color: var(--ink);
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+                         "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+        }
+
+        .screen {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 40px 24px;
+        }
+
+        /* Onboarding hero: fills the screen, centering the wordmark + field. */
+        .stage {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 56px;
+        }
+        /* After launch, the hero collapses to the top and the wordmark is a title. */
+        .screen.launched .stage {
+            flex: 0 0 auto;
+            justify-content: flex-start;
+            gap: 0;
+        }
+        .screen.launched .field { display: none; }
+
+        /* ---------- Wordmark: "You" then "GPT" fades in ---------- */
+        .wordmark {
+            font-size: clamp(64px, 11vw, 108px);
+            font-weight: 600;
+            letter-spacing: -0.045em;
+            line-height: 1;
+            display: inline-flex;
+            user-select: none;
+        }
+        .w-you {
+            opacity: 0;
+            animation: riseIn 0.6s cubic-bezier(0.16, 0.8, 0.3, 1) 0.1s forwards;
+        }
+        @keyframes riseIn {
+            from { opacity: 0; transform: translateY(12px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        /* GPT is typed in one letter at a time; each hidden letter takes no space,
+           so the centered wordmark recenters as every letter lands. */
+        .ltr { display: none; }
+        .ltr.show {
+            display: inline;
+            animation: keyIn 0.14s ease;
+        }
+        @keyframes keyIn {
+            from { opacity: 0.15; }
+            to   { opacity: 1; }
+        }
+
+        /* ---------- Name field ---------- */
+        .field {
+            width: min(340px, 78vw);
+            margin-left: 18px;   /* nudge the field slightly right of center */
+            opacity: 0;
+            transform: translateY(14px);
+            pointer-events: none;
+            transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.16, 0.8, 0.3, 1);
+        }
+        .stage.ask .field {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+        /* After submit: fade the field out in place (wordmark stays parked). */
+        .field.leaving {
+            opacity: 0;
+            transform: translateY(0);
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+        }
+
+        .field-row {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            border-bottom: 1.5px solid var(--rule);
+            padding-bottom: 10px;
+            transition: border-color 0.25s ease;
+        }
+
+        /* Centered placeholder overlay: the real input is left-aligned (caret at left),
+           while "First name?" shows centered on the underline until you type. */
+        .field-ph {
+            position: absolute;
+            left: 0; right: 0; top: 0; bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--muted);
+            font-size: clamp(22px, 4.4vw, 30px);
+            font-weight: 400;
+            letter-spacing: -0.01em;
+            pointer-events: none;
+            transition: opacity 0.15s ease;
+        }
+        .field.has-text .field-ph { opacity: 0; }
+        /* Fake caret at the left edge of the centered "First name?" (blinks when focused). */
+        .field-ph::before {
+            content: "";
+            width: 2px;
+            height: 0.95em;
+            margin-right: 3px;
+            background: var(--rule-active);
+            opacity: 0;
+        }
+        .field-row:focus-within .field-ph::before {
+            animation: caretBlink 1.1s steps(1, start) infinite;
+        }
+        @keyframes caretBlink {
+            0%, 50%      { opacity: 1; }
+            50.01%, 100% { opacity: 0; }
+        }
+        .field-row:focus-within { border-bottom-color: var(--rule-active); }
+
+        .name-input {
+            flex: 1;
+            min-width: 0;
+            border: none;
+            outline: none;
+            background: none;
+            color: var(--ink);
+            font-family: inherit;
+            font-size: clamp(22px, 4.4vw, 30px);
+            font-weight: 400;
+            letter-spacing: -0.01em;
+            /* typed text centers; native caret hidden while empty (a fake caret sits
+               at the left edge of the centered placeholder instead) */
+            text-align: center;
+            caret-color: transparent;
+        }
+        .field.has-text .name-input { caret-color: var(--rule-active); }
+        /* Native placeholder hidden — the centered .field-ph overlay stands in for it. */
+        .name-input::placeholder { color: transparent; }
+
+        /* Arrow appears only once something is typed */
+        .go {
+            flex-shrink: 0;
+            width: 34px;
+            height: 34px;
+            border: none;
+            background: none;
+            color: var(--ink);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transform: translateX(-6px);
+            pointer-events: none;
+            transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.16, 0.8, 0.3, 1);
+        }
+        .field.has-text .go {
+            opacity: 1;
+            transform: translateX(0);
+            pointer-events: auto;
+        }
+        .go svg { display: block; }
+        .go:hover { transform: translateX(2px); }
+
+        /* ================= Data dashboard (fades up after onboarding) ================= */
+        .dashboard {
+            display: none;
+            flex-direction: column;
+            width: 100%;
+            max-width: 1180px;
+            min-width: 0;
+            margin: 0 auto;
+            padding-top: 40px;
+            opacity: 0;
+            transform: translateY(18px);
+            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1);
+        }
+        .screen.launched .dashboard { display: flex; }
+        .dashboard.in { opacity: 1; transform: translateY(0); }
+
+        .dash-loading {
+            text-align: center;
+            color: var(--sub);
+            font-size: 14px;
+            padding: 40px 0;
+        }
+
+        /* stats */
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 14px;
+            margin-bottom: 22px;
+        }
+        .stat-card {
+            background: var(--bg);
+            border: 1px solid var(--panel-border);
+            border-radius: 16px;
+            padding: 18px 20px;
+        }
+        .stat-value { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; }
+        .stat-label { color: var(--sub); font-size: 13px; margin-top: 6px; }
+
+        /* legend */
+        .legend {
+            display: flex;
+            justify-content: center;
+            gap: 26px;
+            margin-bottom: 16px;
+            font-size: 13px;
+            color: var(--sub);
+        }
+        .legend-item { display: flex; align-items: center; gap: 8px; }
+        .legend-dot { width: 9px; height: 9px; border-radius: 50%; }
+        .legend-dot.dot-sent { background: rgba(10, 10, 10, 0.85); }
+        .legend-dot.dot-received { background: rgba(10, 10, 10, 0.45); }
+
+        /* chart panel */
+        .viz-panel {
+            background: var(--bg);
+            border: 1px solid var(--panel-border);
+            border-radius: 20px;
+            padding: 20px;
+            overflow: hidden;
+            min-width: 0;
+        }
+        #chart { width: 100%; max-width: 100%; overflow-x: auto; min-width: 0; }
+
+        /* d3 chart elements */
+        /* All chart text uses the app's system font (SVG <text> otherwise defaults to serif). */
+        #chart text {
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+                         "Helvetica Neue", Helvetica, Arial, sans-serif;
+        }
+        .contact-label { fill: var(--ink); font-size: 12px; opacity: 1; transition: opacity 0.2s ease; }
+        .contact-label.hidden { opacity: 0; }
+        .contact-row { cursor: pointer; transition: all 0.2s ease; }
+        .contact-row:hover .contact-label { font-weight: 600; }
+        .date-label { fill: var(--sub); font-size: 10px; opacity: 0; transition: opacity 0.15s ease; }
+        .contact-row:hover .date-label { opacity: 1; }
+        .timeline-rect { cursor: pointer; transition: opacity 0.15s ease; }
+        .contact-row:hover .timeline-rect { opacity: 0.85; }
+        .message-dot { pointer-events: none; }
+        .axis text { fill: var(--sub); font-size: 11px; }
+        .axis path, .axis line { stroke: rgba(10, 10, 10, 0.15); }
+        .eye-toggle { cursor: pointer; font-size: 12px; user-select: none; font-weight: 500; }
+        .eye-toggle:hover { opacity: 0.7; }
+        .scroll-indicator {
+            fill: rgba(10, 10, 10, 0.14);
+            stroke: rgba(10, 10, 10, 0.4);
+            stroke-width: 1;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .scroll-indicator.visible { opacity: 1; }
+
+        /* tooltip */
+        .tooltip {
+            position: absolute;
+            padding: 12px 16px;
+            background: rgba(255, 255, 255, 0.97);
+            border: 1px solid var(--panel-border);
+            border-radius: 12px;
+            color: var(--ink);
+            font-size: 13px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease;
+            box-shadow: 0 8px 30px rgba(10, 10, 10, 0.10);
+            backdrop-filter: blur(10px);
+            z-index: 1000;
+        }
+        .tooltip.show { opacity: 1; }
+        .tooltip-contact { font-weight: 600; margin-bottom: 6px; font-size: 14px; }
+        .tooltip-stat { margin: 4px 0; color: var(--sub); }
+
+        /* detail view (inline, inside the chart) */
+        .detail-view {
+            width: 100%;
+            margin: 1rem 0;
+            padding: 24px;
+            background: var(--bg);
+            border: 1px solid var(--panel-border);
+            border-radius: 16px;
+            box-sizing: border-box;
+            box-shadow: 0 10px 40px rgba(10, 10, 10, 0.06);
+            animation: slideDown 0.3s ease;
+        }
+        @keyframes slideDown {
+            from { opacity: 0; transform: translateY(-16px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .detail-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 24px;
+            padding-bottom: 18px;
+            border-bottom: 1px solid var(--row-line);
+        }
+        .detail-header h2 {
+            display: inline-block;
+            color: var(--ink);
+            font-size: 22px;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            margin: 0;
+            vertical-align: middle;
+            line-height: 1;
+        }
+        .detail-hint { color: var(--sub); font-size: 13px; margin-top: 12px; line-height: 1.6; }
+        .detail-hint .key {
+            display: inline-block;
+            background: rgba(10, 10, 10, 0.05);
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+            color: var(--ink);
+            font-size: 12px;
+            border: 1px solid var(--panel-border);
+        }
+        .close-btn {
+            background: transparent;
+            border: 1px solid var(--panel-border);
+            color: var(--sub);
+            font-size: 18px;
+            cursor: pointer;
+            transition: all 0.2s;
+            padding: 6px 12px;
+            border-radius: 8px;
+            line-height: 1;
+        }
+        .close-btn:hover { background: rgba(10, 10, 10, 0.04); color: var(--ink); }
+
+        .inclusion-toggle {
+            background: transparent;
+            border: 1.5px solid var(--panel-border);
+            color: var(--sub);
+            font-size: 11px;
+            cursor: pointer;
+            transition: all 0.2s;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-left: 12px;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .inclusion-toggle.included { border-color: var(--ink); color: var(--ink); background: rgba(10, 10, 10, 0.05); }
+        .inclusion-toggle.excluded { border-color: var(--panel-border); color: var(--sub); background: transparent; }
+        .inclusion-toggle:hover { transform: translateY(-1px); }
+
+        .message-line {
+            margin: 10px 0;
+            padding: 12px 16px;
+            border-radius: 10px;
+            font-size: 15px;
+            line-height: 1.6;
+            cursor: pointer;
+            transition: all 0.15s;
+            outline: none;
+            background: var(--bg);
+            border: 1px solid var(--row-line);
+        }
+        .message-line:hover { background: rgba(10, 10, 10, 0.02); border-color: var(--panel-border); }
+        .message-line:focus { background: rgba(10, 10, 10, 0.03); border-color: rgba(10, 10, 10, 0.25); box-shadow: 0 0 0 3px rgba(10, 10, 10, 0.05); }
+        .message-line.me { color: var(--ink); }
+        .message-line.them { color: var(--sub); }
+        .special-token {
+            background: rgba(10, 10, 10, 0.05);
+            color: var(--sub);
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-weight: 600;
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+            font-size: 12px;
+            border: 1px solid var(--panel-border);
+            margin-right: 8px;
+        }
+        .conversation-start-marker { background: rgba(10, 10, 10, 0.02); border-color: var(--panel-border); border-left: 3px solid var(--ink); }
+        .conversation-start-marker .special-token { color: var(--ink); background: rgba(10, 10, 10, 0.06); border-color: rgba(10, 10, 10, 0.3); }
+
+        /* generate button — sits below the whole dashboard, centered */
+        .generate-btn {
+            align-self: center;
+            margin: 24px 0 8px;
+            background: var(--ink);
+            color: #fff;
+            border: none;
+            padding: 14px 30px;
+            border-radius: 999px;
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            box-shadow: 0 8px 24px rgba(10, 10, 10, 0.18);
+        }
+        .generate-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(10, 10, 10, 0.24); }
+        .generate-btn:active { transform: translateY(0); }
+    </style>
+</head>
+<body>
+  <div class="screen" id="screen">
+    <div class="stage" id="stage">
+        <div class="wordmark"><span class="w-you" id="w-you">You</span><span class="ltr" id="l-g">G</span><span class="ltr" id="l-p">P</span><span class="ltr" id="l-t">T</span></div>
+
+        <div class="field" id="field">
+            <div class="field-row">
+                <span class="field-ph" id="field-ph">First name?</span>
+                <input
+                    id="name-input"
+                    class="name-input"
+                    type="text"
+                    placeholder="First name?"
+                    autocomplete="off"
+                    autocapitalize="words"
+                    autocorrect="off"
+                    spellcheck="false"
+                    maxlength="40"
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-form-type="other"
+                />
+                <button class="go" id="go" type="button" aria-label="Continue">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                        <path d="M4 12h15M13 6l6 6-6 6" stroke="currentColor"
+                              stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <section class="dashboard" id="dashboard">
+        <div id="dash-loading" class="dash-loading">Loading messages…</div>
+        <div id="stats" class="stats" style="display: none;"></div>
+        <div id="visualization" class="viz-panel" style="display: none;">
+            <div class="legend">
+                <div class="legend-item"><span class="legend-dot dot-sent"></span><span>Sent</span></div>
+                <div class="legend-item"><span class="legend-dot dot-received"></span><span>Received</span></div>
+            </div>
+            <div id="chart"></div>
+        </div>
+        <button class="generate-btn" id="generate-btn" onclick="generateDataset()">Generate Training Data</button>
+    </section>
+    <div class="tooltip"></div>
+  </div>
+
+    <script>
+        // ===================== Onboarding =====================
+        const screen = document.getElementById('screen');
+        const stage = document.getElementById('stage');
+        const field = document.getElementById('field');
+        const input = document.getElementById('name-input');
+        const go = document.getElementById('go');
+        const you = document.getElementById('w-you');
+        const dashboard = document.getElementById('dashboard');
+        const letters = ['l-g', 'l-p', 'l-t'].map(id => document.getElementById(id));
+
+        let asked = false;
+        function ask() {
+            if (asked) return;
+            asked = true;
+            stage.classList.add('ask');
+            input.focus();
+        }
+
+        // Sequence: "You" holds ~1s → type G, P, T (recentering each time) → ~1s later, ask.
+        const start = 1800, step = 150;
+        letters.forEach((l, i) => setTimeout(() => l.classList.add('show'), start + i * step));
+        setTimeout(ask, start + (letters.length - 1) * step + 700);
+
+        // Arrow appears only when there's text
+        input.addEventListener('input', () => {
+            field.classList.toggle('has-text', input.value.trim().length > 0);
+        });
+
+        async function submit() {
+            const name = input.value.trim();
+            if (!name) { input.focus(); return; }
+            input.disabled = true;
+            go.style.pointerEvents = 'none';
+            try {
+                const res = await fetch('/api/onboard', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Onboarding failed');
+                // Payoff: "You" becomes their name, so the wordmark reads "{Name}GPT"
+                you.textContent = data.name;
+                // The name field disappears, leaving just the {Name}GPT wordmark.
+                stage.classList.remove('ask');
+                field.classList.add('leaving');
+                // 1.5s after ThemGPT replaces YouGPT: title rises, then the dashboard.
+                setTimeout(launch, 1500);
+            } catch (err) {
+                console.error(err);
+                input.disabled = false;
+            }
+        }
+
+        go.addEventListener('click', submit);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        });
+
+        // ---- Launch: raise the wordmark to a title (FLIP), THEN fade the dashboard up ----
+        function launch() {
+            const wm = document.querySelector('.wordmark');
+            const first = wm.getBoundingClientRect().top;
+            screen.classList.add('launched');        // layout shifts instantly
+            const last = wm.getBoundingClientRect().top;
+            wm.style.transition = 'none';
+            wm.style.transform = `translateY(${first - last}px)`;
+            // Kick off the data load now so the dashboard is ready when it appears.
+            initDashboard();
+            requestAnimationFrame(() => {
+                wm.style.transition = 'transform 0.9s cubic-bezier(0.16, 0.8, 0.3, 1)';
+                wm.style.transform = 'translateY(0)';
+            });
+            // Only fade the dashboard up once the title has finished rising (no catch-up).
+            let revealed = false;
+            const reveal = () => {
+                if (revealed) return;
+                revealed = true;
+                dashboard.classList.add('in');
+                // Once the fade-up transition ends, layout is final — re-measure and
+                // rebuild the chart if it was first sized mid-animation.
+                dashboard.addEventListener('transitionend', healChartWidth);
+            };
+            wm.addEventListener('transitionend', reveal, { once: true });
+            setTimeout(reveal, 1150); // fallback if transitionend doesn't fire
+            // Deterministic heal passes after layout has settled (belt-and-suspenders,
+            // in case transitionend / ResizeObserver don't fire).
+            setTimeout(healChartWidth, 1400);
+            setTimeout(healChartWidth, 2600);
+        }
+
+        // ===================== Data dashboard =====================
+        // Track selected conversations and custom tokens
+        let selectedContacts = new Set();   // Training set
+        let conversationStarts = {};        // contact_id -> [message_indices]
+        let currentDetailContact = null;
+        let allConversations = [];
+        let allMessages = [];
+        let svgElement = null;
+        let yScaleGlobal = null;
+        let xScaleGlobal = null;
+        let currentDetailRowData = null;
+        let currentMessages = [];
+        let scrollIndicator = null;
+        let currentConversationData = null;
+        let messageCache = {};
+        let dashboardStarted = false;
+        let chartDims = { totalWidth: 0, margin: null };
+        let labelsVisible = false;  // SHOW/HIDE contact labels; widens the left gutter when on
+        const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
+        const CHART_MARGIN_TOP = 20, CHART_MARGIN_RIGHT = 28;
+
+        // Contact-label gutter: a fixed width tuned to phone numbers (~84px + gap + pad).
+        // Labels that don't fit are truncated with an ellipsis (pixel-measured), so one
+        // long contact name can never balloon the gutter for every other row.
+        const LABEL_GUTTER = 116;                 // left margin when labels shown (fits "+1 716-432-1497" ~93px + gap + pad)
+        const LABEL_MAXTEXT = LABEL_GUTTER - 16;  // room for the label text itself (~100px)
+        const LABEL_FONT = '12px -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif';
+        function labelPixelWidth(text) {
+            const ctx = labelPixelWidth._ctx ||
+                (labelPixelWidth._ctx = document.createElement('canvas').getContext('2d'));
+            ctx.font = LABEL_FONT;
+            return ctx.measureText(text).width;
+        }
+        function fitLabel(contact) {
+            if (labelPixelWidth(contact) <= LABEL_MAXTEXT) return contact;
+            let s = contact;
+            while (s.length > 1 && labelPixelWidth(s + '…') > LABEL_MAXTEXT) s = s.slice(0, -1);
+            return s + '…';
+        }
+        // Display-only prettifier for US phone numbers (+1 716-432-1497). Never mutates the
+        // stored contact key — used only where a contact is shown to the user.
+        function formatContact(contact) {
+            const m = contact.replace(/[\s\-()]/g, '').match(/^\+?1?(\d{3})(\d{3})(\d{4})$/);
+            return m ? `+1 ${m[1]}-${m[2]}-${m[3]}` : contact;
+        }
+        let lastChartWidth = 0;   // width the SVG was last built at (for self-healing)
+        let resizeTimer = null;
+
+        // Rebuild the timeline from cached data at the container's current width.
+        // Used only by the self-heal (width changes); the SHOW/HIDE toggle uses
+        // relayoutGutter() instead, which repositions in place without a teardown.
+        function renderChart() {
+            currentDetailContact = null;
+            currentMessages = [];
+            scrollIndicator = null;
+            createVisualization({ conversations: allConversations, messages: allMessages });
+        }
+
+        // Relayout the chart in place for the current gutter (SHOW/HIDE) WITHOUT tearing
+        // down the SVG. No innerHTML wipe → no height-collapse → no page scroll jump.
+        function relayoutGutter() {
+            if (!svgElement) return;
+            if (currentDetailContact) closeDetailView();
+            const chartEl = document.getElementById('chart');
+            const totalWidth = Math.max(320, chartEl.clientWidth || 900);
+            const marginLeft = labelsVisible ? LABEL_GUTTER : 52;
+            const width = totalWidth - marginLeft - CHART_MARGIN_RIGHT;
+            chartDims.margin.left = marginLeft;
+            lastChartWidth = totalWidth;
+
+            svgElement.attr('transform', `translate(${marginLeft},${CHART_MARGIN_TOP})`);
+            xScaleGlobal.range([0, width]);
+
+            const xAxis = d3.axisBottom(xScaleGlobal).ticks(10).tickFormat(d3.timeFormat('%b %Y'));
+            svgElement.select('.axis-bottom').call(xAxis).selectAll('text')
+                .style('text-anchor', 'end').attr('dx', '-.8em').attr('dy', '.15em').attr('transform', 'rotate(-45)');
+            svgElement.select('.axis-top').call(d3.axisTop(xScaleGlobal).ticks(10).tickFormat(d3.timeFormat('%b %Y')));
+
+            svgElement.selectAll('.timeline-rect').attr('width', width);
+            svgElement.selectAll('.message-dot').attr('cx', d => xScaleGlobal(parseDate(d.date)));
+            svgElement.selectAll('.contact-label').classed('hidden', !labelsVisible);
+            svgElement.select('.eye-toggle')
+                .text(labelsVisible ? 'HIDE' : 'SHOW')
+                .attr('fill', labelsVisible ? 'rgba(10,10,10,0.85)' : 'rgba(10,10,10,0.42)');
+        }
+
+        // Self-heal: if the chart's real width ever differs from what the SVG was built
+        // at — e.g. it was first measured mid-launch-animation, or the window resized —
+        // rebuild to fit. Prevents the timeline from being locked to a wrong width.
+        // Fired from several triggers (timers, transitionend, resize, ResizeObserver)
+        // so correctness never depends on any single one.
+        function healChartWidth() {
+            if (!allConversations.length) return;
+            const chartEl = document.getElementById('chart');
+            if (!chartEl) return;
+            const w = Math.max(320, chartEl.clientWidth || 900);
+            if (Math.abs(w - lastChartWidth) > 1) {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(renderChart, 60);
+            }
+        }
+        function observeChartResize() {
+            const chartEl = document.getElementById('chart');
+            if (window.ResizeObserver) new ResizeObserver(healChartWidth).observe(chartEl);
+            window.addEventListener('resize', healChartWidth);
+        }
+
+        // Monochrome dot styling: included (training) = filled, excluded = faint.
+        function dotFill(d, isIncluded) {
+            if (isIncluded) return d.fromMe ? 'rgba(10,10,10,0.85)' : 'rgba(10,10,10,0.45)';
+            return 'rgba(10,10,10,0.13)';
+        }
+
+        function initDashboard() {
+            if (dashboardStarted) return;
+            dashboardStarted = true;
+            fetch('/api/data/conversations')
+                .then(response => response.json())
+                .then(data => {
+                    allConversations = data.conversations;
+                    allMessages = data.messages;
+
+                    document.getElementById('dash-loading').style.display = 'none';
+                    document.getElementById('stats').style.display = 'grid';
+                    document.getElementById('visualization').style.display = 'block';
+
+                    createStats(data);
+                    createVisualization(data);
+                    observeChartResize();
+                })
+                .catch(error => {
+                    console.error('Error loading data:', error);
+                    document.getElementById('dash-loading').textContent =
+                        'Couldn’t load messages. Make sure the iMessage database is accessible.';
+                });
+        }
+
+        function createStats(data) {
+            const totalMessages = data.messages.length;
+            const totalContacts = data.conversations.length;
+            const sentMessages = data.messages.filter(m => m.fromMe).length;
+            const receivedMessages = totalMessages - sentMessages;
+
+            document.getElementById('stats').innerHTML = `
+                <div class="stat-card">
+                    <div class="stat-value">${totalContacts.toLocaleString()}</div>
+                    <div class="stat-label">Conversations</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${totalMessages.toLocaleString()}</div>
+                    <div class="stat-label">Total Messages</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${sentMessages.toLocaleString()}</div>
+                    <div class="stat-label">Sent</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${receivedMessages.toLocaleString()}</div>
+                    <div class="stat-label">Received</div>
+                </div>
+            `;
+        }
+
+        function createVisualization(data) {
+            const conversations = data.conversations;
+            const messages = data.messages;
+
+            // Clear any prior render (supports resize/self-heal rebuilds).
+            document.getElementById('chart').innerHTML = '';
+
+            // Group messages by contact
+            const messagesByContact = {};
+            messages.forEach(msg => {
+                if (!messagesByContact[msg.contact]) messagesByContact[msg.contact] = [];
+                messagesByContact[msg.contact].push(msg);
+            });
+
+            // Dimensions — fit the chart to the container width (no horizontal scroll).
+            // Left margin is small because contact labels are hidden by default; the
+            // SHOW/HIDE toggle and hover date labels live in this gutter.
+            const chartEl = document.getElementById('chart');
+            const totalWidth = Math.max(320, chartEl.clientWidth || 900);
+            // Left gutter is dynamic: tiny when labels are hidden (SHOW near the left edge,
+            // timeline fills the width); when shown, exactly as wide as the longest label
+            // needs (12px gap to timeline + 12px left pad), so no empty band. SVG width
+            // stays = totalWidth, so no overflow.
+            const margin = { top: 20, right: 28, bottom: 60, left: labelsVisible ? LABEL_GUTTER : 52 };
+            const width = totalWidth - margin.left - margin.right;
+            const height = Math.max(300, conversations.length * 34);
+            chartDims = { totalWidth, margin };
+            lastChartWidth = totalWidth;
+
+            // Create SVG
+            const svg = d3.select('#chart')
+                .append('svg')
+                .attr('width', totalWidth)
+                .attr('height', height + margin.top + margin.bottom)
+                .append('g')
+                .attr('transform', `translate(${margin.left},${margin.top})`);
+
+            svgElement = svg;
+
+            // Parse dates (parseDate is module-scoped so relayoutGutter can reuse it)
+            conversations.forEach(c => {
+                c.firstMessageDate = parseDate(c.firstMessage);
+                c.lastMessageDate = parseDate(c.lastMessage);
+            });
+
+            // Scales
+            const xScale = d3.scaleTime()
+                .domain([
+                    d3.min(conversations, d => d.firstMessageDate),
+                    d3.max(conversations, d => d.lastMessageDate)
+                ])
+                .range([0, width]);
+
+            const yScale = d3.scaleBand()
+                .domain(conversations.map(c => c.contact))
+                .range([0, height])
+                .padding(0.2);
+
+            yScaleGlobal = yScale;
+            xScaleGlobal = xScale;
+
+            // Axes
+            const xAxis = d3.axisBottom(xScale).ticks(10).tickFormat(d3.timeFormat('%b %Y'));
+            const xAxisTop = d3.axisTop(xScale).ticks(10).tickFormat(d3.timeFormat('%b %Y'));
+
+            svg.append('g')
+                .attr('class', 'axis axis-bottom')
+                .attr('transform', `translate(0,${height})`)
+                .call(xAxis)
+                .selectAll('text')
+                .style('text-anchor', 'end')
+                .attr('dx', '-.8em')
+                .attr('dy', '.15em')
+                .attr('transform', 'rotate(-45)');
+
+            svg.append('g')
+                .attr('class', 'axis axis-top')
+                .attr('transform', `translate(0,0)`)
+                .call(xAxisTop);
+
+            // SHOW/HIDE toggle — right-aligned against the timeline in the header row, so it
+            // sits directly above the phone-number column (right-aligned too). Clicking
+            // rebuilds with the new gutter, sliding the timeline right (show) / left (hide).
+            svg.append('text')
+                .attr('class', 'eye-toggle')
+                .attr('x', -12)
+                .attr('y', -5)
+                .attr('text-anchor', 'end')
+                .attr('fill', labelsVisible ? 'rgba(10,10,10,0.85)' : 'rgba(10,10,10,0.42)')
+                .text(labelsVisible ? 'HIDE' : 'SHOW')
+                .style('cursor', 'pointer')
+                .on('click', function() {
+                    labelsVisible = !labelsVisible;
+                    relayoutGutter();   // reposition in place — no teardown, no scroll jump
+                });
+
+            // Create contact row groups
+            const contactRows = svg.append('g')
+                .selectAll('g')
+                .data(conversations)
+                .enter()
+                .append('g')
+                .attr('class', 'contact-row')
+                .on('click', function(event, d) {
+                    if (event.target.tagName === 'INPUT') return;
+                    if (event.target.classList.contains('timeline-rect')) {
+                        if (currentDetailContact === d.contact) {
+                            handleTimelineClick(event, d.contact);
+                            return;
+                        }
+                        openDetailView(d.contact);
+                        return;
+                    }
+                    if (currentDetailContact === d.contact) {
+                        closeDetailView();
+                    } else {
+                        openDetailView(d.contact);
+                    }
+                });
+
+            initializeSelections(conversations);
+
+            // Contact name labels — shown only when labelsVisible; they sit in the widened
+            // left gutter, right-aligned against the timeline.
+            contactRows.append('text')
+                .attr('class', labelsVisible ? 'contact-label' : 'contact-label hidden')
+                .attr('x', -12)
+                .attr('y', d => yScale(d.contact) + yScale.bandwidth() / 2)
+                .attr('text-anchor', 'end')
+                .attr('dominant-baseline', 'middle')
+                .text(d => fitLabel(formatContact(d.contact)));
+
+            // Date range labels (shown on hover)
+            contactRows.append('text')
+                .attr('class', 'date-label')
+                .attr('x', -10)
+                .attr('y', d => yScale(d.contact) + yScale.bandwidth() / 2 + 12)
+                .attr('text-anchor', 'end')
+                .text(d => {
+                    const s = d3.timeFormat('%b %Y')(d.firstMessageDate);
+                    const e = d3.timeFormat('%b %Y')(d.lastMessageDate);
+                    return `${s} - ${e}`;
+                });
+
+            // Timeline bars — subtle rows spanning full width
+            contactRows.append('rect')
+                .attr('class', 'timeline-rect')
+                .attr('x', 0)
+                .attr('y', d => yScale(d.contact))
+                .attr('width', width)
+                .attr('height', yScale.bandwidth())
+                .attr('rx', 4)
+                .attr('fill', 'rgba(10,10,10,0.015)')
+                .attr('stroke', 'rgba(10,10,10,0.1)')
+                .attr('stroke-width', 1)
+                .style('opacity', 1)
+                .attr('data-contact', d => d.contact);
+
+            // Add message dots (sampled for performance)
+            conversations.forEach((conv, i) => {
+                const contactMessages = messagesByContact[conv.contact] || [];
+                const sampleRate = Math.max(1, Math.ceil(contactMessages.length / 200));
+                const sampledMessages = contactMessages.filter((_, i) => i % sampleRate === 0);
+
+                const rowGroup = d3.selectAll('.contact-row').filter((d, idx) => idx === i);
+
+                const isIncluded = selectedContacts.has(conv.contact);
+
+                rowGroup.selectAll('circle')
+                    .data(sampledMessages)
+                    .enter()
+                    .append('circle')
+                    .attr('class', 'message-dot')
+                    .attr('cx', d => xScale(parseDate(d.date)))
+                    .attr('cy', yScale(conv.contact) + yScale.bandwidth() / 2)
+                    .attr('r', 1.6)
+                    .attr('fill', d => dotFill(d, isIncluded));
+            });
+        }
+
+        // ----- localStorage persistence -----
+        function loadConversationStarts() {
+            const saved = localStorage.getItem('conversationStarts');
+            if (saved) {
+                try { conversationStarts = JSON.parse(saved); }
+                catch (e) { console.error('Error loading conversation starts:', e); conversationStarts = {}; }
+            }
+        }
+        function saveConversationStarts() {
+            localStorage.setItem('conversationStarts', JSON.stringify(conversationStarts));
+        }
+        function loadSelectedContacts() {
+            const saved = localStorage.getItem('selectedContacts');
+            if (saved) {
+                try { selectedContacts = new Set(JSON.parse(saved)); }
+                catch (e) { console.error('Error loading selected contacts:', e); selectedContacts = new Set(); }
+            }
+        }
+        function saveSelectedContacts() {
+            localStorage.setItem('selectedContacts', JSON.stringify(Array.from(selectedContacts)));
+        }
+
+        loadConversationStarts();
+        loadSelectedContacts();
+
+        function initializeSelections(conversations) {
+            // Default: everyone is included for training. Runs once (version-flagged),
+            // so it also migrates the old excluded-by-default state to all-included.
+            if (!localStorage.getItem('selectionsDefaultIncludedV1')) {
+                conversations.forEach(c => selectedContacts.add(c.contact));
+                saveSelectedContacts();
+                localStorage.setItem('selectionsDefaultIncludedV1', '1');
+            }
+        }
+
+        // Toggle conversation between excluded and training
+        function toggleConversation(contact) {
+            if (selectedContacts.has(contact)) selectedContacts.delete(contact);
+            else selectedContacts.add(contact);
+            saveSelectedContacts();
+            updateBarColors(contact);
+            updateStats();
+            updateInclusionToggle(contact);
+            return selectedContacts.has(contact);
+        }
+
+        // Update dot styling based on inclusion state
+        function updateBarColors(contact) {
+            if (!svgElement) return;
+            const isIncluded = selectedContacts.has(contact);
+            svgElement.selectAll('.contact-row')
+                .filter(d => d.contact === contact)
+                .selectAll('.message-dot')
+                .transition()
+                .duration(200)
+                .attr('fill', d => dotFill(d, isIncluded));
+        }
+
+        function updateInclusionToggle(contact) {
+            if (currentDetailContact !== contact) return;
+            const trainingBtn = document.getElementById('training-toggle');
+            if (!trainingBtn) return;
+
+            if (selectedContacts.has(contact)) {
+                trainingBtn.className = 'inclusion-toggle included';
+                trainingBtn.textContent = 'Training: Included';
+            } else {
+                trainingBtn.className = 'inclusion-toggle excluded';
+                trainingBtn.textContent = 'Training: Excluded';
+            }
+        }
+
+        // Update stats based on selected conversations
+        function updateStats() {
+            const trainingConvs = allConversations.filter(c => selectedContacts.has(c.contact));
+            const trainingMessages = allMessages.filter(m => selectedContacts.has(m.contact));
+            const trainingSent = trainingMessages.filter(m => m.fromMe).length;
+            const trainingReceived = trainingMessages.length - trainingSent;
+
+            document.getElementById('stats').innerHTML = `
+                <div class="stat-card">
+                    <div class="stat-value">${trainingConvs.length.toLocaleString()}</div>
+                    <div class="stat-label">Training Conversations</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">${trainingMessages.length.toLocaleString()}</div>
+                    <div class="stat-label">Training Messages</div>
+                    <div class="stat-label" style="margin-top: 0.5rem;">
+                        ${trainingSent.toLocaleString()} sent • ${trainingReceived.toLocaleString()} received
+                    </div>
+                </div>
+            `;
+        }
+
+        // Open detail view for a conversation
+        async function openDetailView(contactId) {
+            closeDetailView();
+
+            currentDetailContact = contactId;
+            currentDetailRowData = contactId;
+            currentConversationData = allConversations.find(c => c.contact === contactId);
+
+            if (!svgElement || !yScaleGlobal) return;
+
+            const rowY = yScaleGlobal(contactId);
+            const rowHeight = yScaleGlobal.bandwidth();
+            const detailY = rowY + rowHeight + 5;
+            const detailHeight = 400;
+
+            const domain = yScaleGlobal.domain();
+            const clickedIndex = domain.indexOf(contactId);
+
+            svgElement.selectAll('.contact-row')
+                .filter((d, i) => i > clickedIndex)
+                .transition()
+                .duration(300)
+                .attr('transform', d => `translate(0, ${detailHeight})`);
+
+            const detailForeignObject = svgElement.append('foreignObject')
+                .attr('class', 'detail-foreign-object')
+                .attr('x', -chartDims.margin.left + 4)
+                .attr('y', detailY)
+                .attr('width', chartDims.totalWidth - 8)
+                .attr('height', detailHeight);
+
+            const detailDiv = detailForeignObject.append('xhtml:div')
+                .attr('class', 'detail-view')
+                .style('height', '100%')
+                .style('overflow-y', 'auto');
+
+            const isIncluded = selectedContacts.has(contactId);
+            const escapedContactId = contactId.replace(/'/g, "\\'");
+
+            const trainingClass = isIncluded ? 'included' : 'excluded';
+            const trainingText = isIncluded ? 'Training: Included' : 'Training: Excluded';
+
+            detailDiv.html(`
+                <div class="detail-header">
+                    <div>
+                        <h2>${escapeHtml(formatContact(contactId))}</h2>
+                        <button id="training-toggle" class="inclusion-toggle ${trainingClass}" onclick="toggleConversation('${escapedContactId}')">${trainingText}</button>
+                        <div class="detail-hint">&lt;|ConversationStart|&gt; tokens are auto-added at the beginning and after 72h breaks • Click a message, press <span class="key">c</span> to add more • Press <span class="key">Backspace</span> to remove • <span class="key">Shift+Backspace</span> to clear all • Press <span class="key">Esc</span> to close</div>
+                    </div>
+                    <div>
+                        <button class="close-btn" onclick="closeDetailView()">✕</button>
+                    </div>
+                </div>
+                <div id="detail-messages"><div style="text-align: center; padding: 2rem; color: rgba(10,10,10,0.42);">Loading…</div></div>
+            `);
+
+            try {
+                let data;
+                if (messageCache[contactId]) {
+                    data = messageCache[contactId];
+                } else {
+                    const response = await fetch(`/api/data/conversation/${encodeURIComponent(contactId)}`);
+                    data = await response.json();
+                    messageCache[contactId] = data;
+                }
+
+                currentMessages = data.messages;
+
+                if (!conversationStarts[contactId]) {
+                    conversationStarts[contactId] = [...data.auto_conversation_starts];
+                    saveConversationStarts();
+                }
+
+                renderConversation(data.messages);
+                createScrollIndicator(contactId);
+                setupScrollListener();
+            } catch (error) {
+                const el = document.getElementById('detail-messages');
+                if (el) el.innerHTML = `<div style="color: rgba(10,10,10,0.6);">Error loading conversation: ${escapeHtml(error.message)}</div>`;
+            }
+        }
+
+        // Create scroll indicator on the timeline bar
+        function createScrollIndicator(contactId) {
+            if (!svgElement || !yScaleGlobal || !xScaleGlobal || !currentMessages.length) return;
+
+            const rowY = yScaleGlobal(contactId);
+            const rowHeight = yScaleGlobal.bandwidth();
+
+            svgElement.selectAll('.scroll-indicator').remove();
+
+            const indicatorHeight = rowHeight + 4;
+            const indicatorY = rowY - 2;
+
+            const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
+            const firstMsgDate = parseDate(currentMessages[0].date);
+            const initialX = xScaleGlobal(firstMsgDate);
+
+            scrollIndicator = svgElement.append('rect')
+                .attr('class', 'scroll-indicator visible')
+                .attr('x', initialX)
+                .attr('y', indicatorY)
+                .attr('width', 30)
+                .attr('height', indicatorHeight)
+                .attr('rx', 3);
+        }
+
+        function setupScrollListener() {
+            const messagesDiv = document.getElementById('detail-messages');
+            if (!messagesDiv || !scrollIndicator) return;
+            messagesDiv.addEventListener('scroll', () => updateScrollIndicator(messagesDiv));
+            updateScrollIndicator(messagesDiv);
+        }
+
+        function updateScrollIndicator(messagesDiv) {
+            if (!scrollIndicator || !currentMessages.length || !xScaleGlobal) return;
+
+            const scrollTop = messagesDiv.scrollTop;
+            const scrollHeight = messagesDiv.scrollHeight;
+            const clientHeight = messagesDiv.clientHeight;
+
+            scrollIndicator.classed('visible', true);
+
+            const scrollProportion = scrollTop / scrollHeight;
+            const visibleStartIndex = Math.floor(scrollProportion * currentMessages.length);
+            const visibleEndProportion = (scrollTop + clientHeight) / scrollHeight;
+            const visibleEndIndex = Math.min(
+                Math.ceil(visibleEndProportion * currentMessages.length),
+                currentMessages.length - 1
+            );
+
+            const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
+            const startMsg = currentMessages[Math.max(0, visibleStartIndex)];
+            const endMsg = currentMessages[visibleEndIndex];
+            if (!startMsg || !endMsg) return;
+
+            const startDate = parseDate(startMsg.date);
+            if (!startDate) return;
+
+            const startX = xScaleGlobal(startDate);
+            scrollIndicator.transition().duration(50).attr('x', startX);
+        }
+
+        // Click a timeline bar to jump to that timestamp in the detail view
+        function handleTimelineClick(event, contactId) {
+            if (currentDetailContact !== contactId || !xScaleGlobal || !currentMessages.length) return;
+
+            const messagesDiv = document.getElementById('detail-messages');
+            if (!messagesDiv) return;
+
+            const svgPoint = event.target.ownerSVGElement.createSVGPoint();
+            svgPoint.x = event.clientX;
+            svgPoint.y = event.clientY;
+            const ctm = event.target.getScreenCTM();
+            const transformedPoint = svgPoint.matrixTransform(ctm.inverse());
+
+            const clickedDate = xScaleGlobal.invert(transformedPoint.x);
+
+            const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
+            let closestIndex = 0;
+            let smallestDiff = Infinity;
+            currentMessages.forEach((msg, idx) => {
+                const msgDate = parseDate(msg.date);
+                if (!msgDate) return;
+                const diff = Math.abs(msgDate - clickedDate);
+                if (diff < smallestDiff) { smallestDiff = diff; closestIndex = idx; }
+            });
+
+            const scrollHeight = messagesDiv.scrollHeight;
+            const targetScroll = (closestIndex / currentMessages.length) * scrollHeight;
+            messagesDiv.scrollTo({ top: targetScroll, behavior: 'smooth' });
+        }
+
+        // Render conversation with special tokens highlighted
+        function renderConversation(messages) {
+            const messagesDiv = document.getElementById('detail-messages');
+            messagesDiv.innerHTML = '';
+
+            const savedStarts = conversationStarts[currentDetailContact] || [];
+
+            messages.forEach((msg, idx) => {
+                if (savedStarts.includes(idx)) {
+                    const marker = document.createElement('div');
+                    marker.className = 'message-line conversation-start-marker';
+                    marker.innerHTML = '<span class="special-token">&lt;|ConversationStart|&gt;</span>';
+                    marker.tabIndex = 0;
+                    marker.addEventListener('click', () => marker.focus());
+                    messagesDiv.appendChild(marker);
+                }
+
+                const div = document.createElement('div');
+                div.className = 'message-line';
+                div.dataset.messageIndex = idx;
+                div.tabIndex = 0;
+
+                if (msg.role === '<|Me|>') {
+                    div.classList.add('me');
+                    div.innerHTML = `<span class="special-token">&lt;|Me|&gt;</span>${escapeHtml(msg.text)}`;
+                } else if (msg.role === '<|Them|>') {
+                    div.classList.add('them');
+                    div.innerHTML = `<span class="special-token">&lt;|Them|&gt;</span>${escapeHtml(msg.text)}`;
+                } else {
+                    div.innerHTML = `<span class="special-token">${escapeHtml(msg.text)}</span>`;
+                }
+
+                div.addEventListener('click', () => div.focus());
+                messagesDiv.appendChild(div);
+            });
+        }
+
+        function closeDetailView() {
+            if (!svgElement) return;
+            svgElement.selectAll('.detail-foreign-object').remove();
+            svgElement.selectAll('.scroll-indicator').remove();
+            svgElement.selectAll('.contact-row')
+                .transition().duration(300)
+                .attr('transform', 'translate(0, 0)');
+            currentDetailContact = null;
+            currentDetailRowData = null;
+            currentMessages = [];
+            scrollIndicator = null;
+        }
+
+        // 'c' inserts <|ConversationStart|>, Backspace removes, Esc closes
+        document.addEventListener('keydown', (e) => {
+            if (!currentDetailContact) {
+                if (e.key === 'Escape') closeDetailView();
+                return;
+            }
+
+            const messagesDiv = document.getElementById('detail-messages');
+            const activeElement = document.activeElement;
+
+            if (!messagesDiv || !messagesDiv.contains(activeElement) || !activeElement.classList.contains('message-line')) {
+                if (e.key === 'Escape') closeDetailView();
+                return;
+            }
+
+            if (e.key === 'c') {
+                e.preventDefault();
+                const messageIndex = parseInt(activeElement.dataset.messageIndex);
+                if (!conversationStarts[currentDetailContact]) conversationStarts[currentDetailContact] = [];
+                conversationStarts[currentDetailContact].push(messageIndex);
+                saveConversationStarts();
+
+                const indicator = document.createElement('div');
+                indicator.className = 'message-line conversation-start-marker';
+                indicator.innerHTML = '<span class="special-token">&lt;|ConversationStart|&gt;</span>';
+                indicator.tabIndex = 0;
+                indicator.addEventListener('click', () => indicator.focus());
+                activeElement.parentNode.insertBefore(indicator, activeElement);
+            } else if (e.key === 'Backspace') {
+                if (e.shiftKey) {
+                    e.preventDefault();
+                    if (conversationStarts[currentDetailContact]) {
+                        conversationStarts[currentDetailContact] = [];
+                        saveConversationStarts();
+                        const md = document.getElementById('detail-messages');
+                        if (md) md.querySelectorAll('.conversation-start-marker').forEach(m => m.remove());
+                    }
+                } else if (activeElement.classList.contains('conversation-start-marker')) {
+                    e.preventDefault();
+                    let messageIndex = null;
+                    const nextSibling = activeElement.nextElementSibling;
+                    if (nextSibling && nextSibling.dataset.messageIndex) {
+                        messageIndex = parseInt(nextSibling.dataset.messageIndex);
+                    }
+                    if (messageIndex !== null && conversationStarts[currentDetailContact]) {
+                        const index = conversationStarts[currentDetailContact].indexOf(messageIndex);
+                        if (index > -1) {
+                            conversationStarts[currentDetailContact].splice(index, 1);
+                            saveConversationStarts();
+                        }
+                    }
+                    activeElement.remove();
+                }
+            } else if (e.key === 'Escape') {
+                closeDetailView();
+            }
+        });
+
+        // Generate dataset
+        async function generateDataset() {
+            const btn = document.getElementById('generate-btn');
+            btn.disabled = true;
+            btn.textContent = 'Generating…';
+
+            try {
+                const response = await fetch('/api/data/generate-dataset', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        selected_contacts: Array.from(selectedContacts),
+                        conversation_starts: conversationStarts
+                    })
+                });
+
+                if (!response.ok) throw new Error('Failed to generate dataset');
+
+                const result = await response.json();
+                alert(`Generated ${result.training_count} training conversation(s) → ${result.training_file}`);
+
+                btn.textContent = 'Generate Training Data';
+                btn.disabled = false;
+            } catch (error) {
+                alert('Error generating dataset: ' + error.message);
+                btn.textContent = 'Generate Training Data';
+                btn.disabled = false;
+            }
+        }
+
+        // Escape helper
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
