@@ -108,6 +108,26 @@
             transition: opacity 0.5s ease;
         }
 
+        /* While messages load: the name row gives way to a small spinner in its place.
+           The wordmark doesn't rise until the data is ready. */
+        .field.loading .field-row,
+        .field.errored .field-row { display: none; }
+
+        .field-spinner { display: none; justify-content: center; padding-bottom: 10px; }
+        .field.loading .field-spinner { display: flex; }
+        .field-spinner::after {
+            content: '';
+            width: 22px; height: 22px;
+            border-radius: 50%;
+            border: 2px solid var(--row-line);
+            border-top-color: var(--ink);
+            animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .field-error { display: none; text-align: center; color: var(--sub); font-size: 15px; line-height: 1.5; }
+        .field.errored .field-error { display: block; }
+
         .field-row {
             position: relative;
             display: flex;
@@ -212,13 +232,6 @@
         }
         .screen.launched .dashboard { display: flex; }
         .dashboard.in { opacity: 1; transform: translateY(0); }
-
-        .dash-loading {
-            text-align: center;
-            color: var(--sub);
-            font-size: 14px;
-            padding: 40px 0;
-        }
 
         /* stats */
         .stats {
@@ -420,6 +433,7 @@
 
         /* generate button — sits below the whole dashboard, centered */
         .generate-btn {
+            display: none;
             align-self: center;
             margin: 24px 0 8px;
             background: var(--ink);
@@ -434,8 +448,150 @@
             transition: transform 0.2s, box-shadow 0.2s;
             box-shadow: 0 8px 24px rgba(10, 10, 10, 0.18);
         }
+        .screen.data-ready .generate-btn { display: inline-flex; }
         .generate-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(10, 10, 10, 0.24); }
         .generate-btn:active { transform: translateY(0); }
+
+        /* When the pipeline starts, the CTA morphs into the build view's heading:
+           background fades to white, text to ink, it grows, and it rises to the top. */
+        .generate-btn.as-title {
+            background: transparent;
+            color: var(--ink);
+            box-shadow: none;
+            font-size: 34px;
+            font-weight: 600;
+            letter-spacing: -0.03em;
+            padding: 6px 0;
+            margin: 12px 0 30px;
+            cursor: default;
+            transition: background 0.55s ease, color 0.55s ease, box-shadow 0.55s ease;
+        }
+        .generate-btn.as-title:hover { transform: translate(0, 0); box-shadow: none; }
+
+        /* ---------- Build view (data + vocab generation) ---------- */
+        .screen.building .stage { display: none; }       /* the {Name}GPT wordmark gives way to the button-title */
+        .screen.building .dashboard { display: none; }   /* collapses; button FLIPs up to become the title */
+
+        .build {
+            display: none;
+            flex-direction: column;
+            width: 100%;
+            max-width: 1180px;
+            min-width: 0;
+            margin: 0 auto;
+            gap: 40px;
+            opacity: 0;
+            transform: translateY(18px);
+            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1);
+        }
+        .screen.building .build { display: flex; }
+        .build.in { opacity: 1; transform: translateY(0); }
+
+        .build-privacy {
+            text-align: center;
+            color: var(--sub);
+            font-size: 13.5px;
+            letter-spacing: -0.005em;
+            margin-top: -12px;
+        }
+
+        .build-step {
+            opacity: 0;
+            transform: translateY(10px);
+            transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.16, 0.8, 0.3, 1);
+        }
+        .build-step[hidden] { display: none; }
+        .build-step.in { opacity: 1; transform: translateY(0); }
+
+        .step-head {
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: var(--ink);
+            margin-bottom: 14px;
+        }
+        .step-sub { color: var(--sub); font-weight: 400; font-size: 13px; margin-left: 8px; }
+
+        .step-status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--sub);
+            font-size: 14px;
+        }
+        .status-dot {
+            width: 9px; height: 9px; border-radius: 50%;
+            background: var(--muted);
+            animation: pulse 1.1s ease-in-out infinite;
+        }
+        .step-status.done { color: var(--ink); }
+        .step-status.done .status-dot { background: var(--ink); animation: none; }
+        @keyframes pulse { 0%,100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+        /* emoji grid */
+        .emoji-grid { display: flex; flex-wrap: wrap; gap: 18px 22px; }
+        .emoji-cell {
+            display: flex; flex-direction: column; align-items: center; gap: 5px;
+            opacity: 0; transform: translateY(6px) scale(0.9);
+            animation: emojiIn 0.4s cubic-bezier(0.16, 0.8, 0.3, 1) forwards;
+        }
+        @keyframes emojiIn { to { opacity: 1; transform: translateY(0) scale(1); } }
+        .emoji-glyph { font-size: 32px; line-height: 1; }
+        .emoji-count { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+
+        /* progress bar */
+        .progress-track {
+            height: 7px;
+            background: var(--row-line);
+            border-radius: 999px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--ink);
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        .progress-label {
+            margin-top: 10px;
+            color: var(--sub);
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* vocab reveal */
+        .vocab-summary {
+            font-size: 24px;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            margin-bottom: 16px;
+        }
+        .vocab-summary .params { color: var(--sub); }
+        .vocab-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            max-height: 360px;
+            overflow: auto;
+            padding: 16px;
+            border: 1px solid var(--panel-border);
+            border-radius: 16px;
+        }
+        .vocab-chip {
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+            font-size: 12px;
+            line-height: 1.4;
+            padding: 3px 7px;
+            border-radius: 6px;
+            border: 1px solid var(--row-line);
+            color: var(--ink);
+            white-space: pre;
+        }
+        .vocab-chip.special { background: rgba(10, 10, 10, 0.06); border-color: rgba(10, 10, 10, 0.28); font-weight: 600; }
+        .vocab-chip.emoji   { background: rgba(10, 10, 10, 0.02); font-size: 15px; }
+        .vocab-chip.byte    { color: var(--sub); }
+        .vocab-chip.merge   { background: var(--bg); }
     </style>
 </head>
 <body>
@@ -467,11 +623,12 @@
                     </svg>
                 </button>
             </div>
+            <div class="field-spinner" id="field-spinner" aria-label="Loading your messages"></div>
+            <div class="field-error" id="field-error" role="alert"></div>
         </div>
     </div>
 
     <section class="dashboard" id="dashboard">
-        <div id="dash-loading" class="dash-loading">Loading messages…</div>
         <div id="stats" class="stats" style="display: none;"></div>
         <div id="visualization" class="viz-panel" style="display: none;">
             <div class="legend">
@@ -480,7 +637,37 @@
             </div>
             <div id="chart"></div>
         </div>
-        <button class="generate-btn" id="generate-btn" onclick="generateDataset()">Generate Training Data</button>
+    </section>
+
+    <button class="generate-btn" id="generate-btn" onclick="startBuild()">Create ThemGPT</button>
+
+    <section class="build" id="build">
+        <div class="build-privacy">Everything runs on your Mac — your messages never leave this machine.</div>
+
+        <div class="build-step" id="step-data" hidden>
+            <div class="step-head">Generating the training data</div>
+            <div class="step-status" id="data-status"><span class="status-dot"></span><span id="data-status-text">That's a lotta emojis...</span></div>
+        </div>
+
+        <div class="build-step" id="step-emojis" hidden>
+            <div class="step-head">Your emojis <span class="step-sub" id="emoji-sub"></span></div>
+            <div class="emoji-grid" id="emoji-grid"></div>
+        </div>
+
+        <div class="build-step" id="step-vocab-progress" hidden>
+            <div class="step-head">Building your vocabulary</div>
+            <div class="progress-track"><div class="progress-fill" id="vocab-fill"></div></div>
+            <div class="progress-label" id="vocab-progress-label">Learning how you write…</div>
+        </div>
+
+        <div class="build-step" id="step-vocab" hidden>
+            <div class="vocab-summary" id="vocab-summary"></div>
+            <div class="vocab-grid" id="vocab-grid"></div>
+        </div>
+
+        <div class="build-step" id="step-train" hidden>
+            <div class="step-head">Training <span class="step-sub">coming next</span></div>
+        </div>
     </section>
     <div class="tooltip"></div>
   </div>
@@ -497,6 +684,7 @@
         const letters = ['l-g', 'l-p', 'l-t'].map(id => document.getElementById(id));
 
         let asked = false;
+        let userName = 'Them';
         function ask() {
             if (asked) return;
             asked = true;
@@ -529,14 +717,30 @@
                 if (!res.ok) throw new Error(data.error || 'Onboarding failed');
                 // Payoff: "You" becomes their name, so the wordmark reads "{Name}GPT"
                 you.textContent = data.name;
-                // The name field disappears, leaving just the {Name}GPT wordmark.
-                stage.classList.remove('ask');
-                field.classList.add('leaving');
-                // 1.5s after ThemGPT replaces YouGPT: title rises, then the dashboard.
-                setTimeout(launch, 1500);
+                userName = data.name;
+                document.getElementById('generate-btn').textContent = `Create ${userName}GPT`;
+                // Swap the name row for a spinner and load messages. The {Name}GPT
+                // wordmark only rises once the data is ready (or shows an error here).
+                field.classList.add('loading');
+                loadThenLaunch();
             } catch (err) {
                 console.error(err);
                 input.disabled = false;
+            }
+        }
+
+        // Load the dashboard data, THEN launch (raise wordmark + reveal the populated
+        // dashboard). On failure, surface the error where the name field was.
+        async function loadThenLaunch() {
+            try {
+                dashboardData = await loadDashboardData();
+                launch();
+            } catch (err) {
+                console.error('Error loading data:', err);
+                field.classList.remove('loading');
+                field.classList.add('errored');
+                document.getElementById('field-error').textContent =
+                    'Couldn’t load messages. Make sure the iMessage database is accessible.';
             }
         }
 
@@ -553,8 +757,9 @@
             const last = wm.getBoundingClientRect().top;
             wm.style.transition = 'none';
             wm.style.transform = `translateY(${first - last}px)`;
-            // Kick off the data load now so the dashboard is ready when it appears.
-            initDashboard();
+            // Data is already loaded — render into the (now laid-out but invisible)
+            // dashboard so it fades up fully populated.
+            renderDashboard(dashboardData);
             requestAnimationFrame(() => {
                 wm.style.transition = 'transform 0.9s cubic-bezier(0.16, 0.8, 0.3, 1)';
                 wm.style.transform = 'translateY(0)';
@@ -593,6 +798,7 @@
         let currentConversationData = null;
         let messageCache = {};
         let dashboardStarted = false;
+        let dashboardData = null;
         let chartDims = { totalWidth: 0, margin: null };
         let labelsVisible = false;  // SHOW/HIDE contact labels; widens the left gutter when on
         const parseDate = d3.timeParse('%Y-%m-%d %H:%M:%S');
@@ -691,28 +897,32 @@
             return 'rgba(10,10,10,0.13)';
         }
 
-        function initDashboard() {
-            if (dashboardStarted) return;
+        // Fetch conversations once; resolves with the data (rejects on failure).
+        function loadDashboardData() {
+            if (dashboardStarted) return Promise.resolve(dashboardData);
             dashboardStarted = true;
-            fetch('/api/data/conversations')
-                .then(response => response.json())
+            return fetch('/api/data/conversations')
+                .then(response => {
+                    if (!response.ok) throw new Error('Request failed: ' + response.status);
+                    return response.json();
+                })
                 .then(data => {
                     allConversations = data.conversations;
                     allMessages = data.messages;
-
-                    document.getElementById('dash-loading').style.display = 'none';
-                    document.getElementById('stats').style.display = 'grid';
-                    document.getElementById('visualization').style.display = 'block';
-
-                    createStats(data);
-                    createVisualization(data);
-                    observeChartResize();
-                })
-                .catch(error => {
-                    console.error('Error loading data:', error);
-                    document.getElementById('dash-loading').textContent =
-                        'Couldn’t load messages. Make sure the iMessage database is accessible.';
+                    return data;
                 });
+        }
+
+        // Render the (already-loaded) data into the dashboard. Called from launch(),
+        // after `.launched` has laid the dashboard out (still invisible) so the chart
+        // measures correctly before it fades up.
+        function renderDashboard(data) {
+            document.getElementById('stats').style.display = 'grid';
+            document.getElementById('visualization').style.display = 'block';
+            createStats(data);
+            createVisualization(data);
+            observeChartResize();
+            screen.classList.add('data-ready');
         }
 
         function createStats(data) {
@@ -1311,14 +1521,49 @@
             }
         });
 
-        // Generate dataset
-        async function generateDataset() {
-            const btn = document.getElementById('generate-btn');
-            btn.disabled = true;
-            btn.textContent = 'Generating…';
+        // ===================== Create {Name}GPT pipeline =====================
+        let building = false;
 
+        function showStep(id) {
+            const el = document.getElementById(id);
+            el.hidden = false;
+            requestAnimationFrame(() => el.classList.add('in'));
+            return el;
+        }
+
+        // The CTA morphs into the build view's heading (FLIP up), the dashboard
+        // collapses away, and the build view fades in beneath the title.
+        function startBuild() {
+            if (building) return;
+            building = true;
+
+            const btn = document.getElementById('generate-btn');
+            const build = document.getElementById('build');
+            btn.disabled = true;
+            btn.textContent = `Creating ${userName}GPT`;
+
+            // FLIP: capture the button's current position, switch to title styling +
+            // building layout (which hides the wordmark + dashboard so the button becomes
+            // the top-most title), then animate from old→new.
+            const first = btn.getBoundingClientRect().top;
+            btn.classList.add('as-title');
+            screen.classList.add('building');
+            const last = btn.getBoundingClientRect().top;
+            btn.style.transition = 'none';
+            btn.style.transform = `translateY(${first - last}px)`;
+            requestAnimationFrame(() => {
+                btn.style.transition = 'transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1), background 0.55s ease, color 0.55s ease';
+                btn.style.transform = 'translateY(0)';
+            });
+            requestAnimationFrame(() => build.classList.add('in'));
+
+            runPipeline();
+        }
+
+        async function runPipeline() {
+            showStep('step-data');
             try {
-                const response = await fetch('/api/data/generate-dataset', {
+                const response = await fetch('/api/pipeline/build-vocab', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -1326,19 +1571,107 @@
                         conversation_starts: conversationStarts
                     })
                 });
+                if (!response.ok) throw new Error('Failed to start pipeline');
 
-                if (!response.ok) throw new Error('Failed to generate dataset');
-
-                const result = await response.json();
-                alert(`Generated ${result.training_count} training conversation(s) → ${result.training_file}`);
-
-                btn.textContent = 'Generate Training Data';
-                btn.disabled = false;
-            } catch (error) {
-                alert('Error generating dataset: ' + error.message);
-                btn.textContent = 'Generate Training Data';
-                btn.disabled = false;
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+                    for (const part of parts) {
+                        const line = part.trim();
+                        if (!line.startsWith('data: ')) continue;
+                        handlePipelineEvent(JSON.parse(line.slice(6)));
+                    }
+                }
+            } catch (err) {
+                console.error(err);
+                const t = document.getElementById('data-status-text');
+                t.textContent = 'Something went wrong: ' + err.message;
             }
+        }
+
+        function handlePipelineEvent(evt) {
+            if (evt.error) {
+                document.getElementById('data-status-text').textContent = 'Error: ' + evt.error;
+                return;
+            }
+            if (evt.stage === 'dataset') {
+                const s = document.getElementById('data-status');
+                s.classList.add('done');
+                document.getElementById('data-status-text').textContent =
+                    `Read ${evt.chars.toLocaleString()} characters of conversation.`;
+            } else if (evt.stage === 'emojis') {
+                renderEmojis(evt.emojis, evt.total);
+            } else if (evt.stage === 'vocab' && evt.status === 'training') {
+                const step = document.getElementById('step-vocab-progress');
+                if (step.hidden) showStep('step-vocab-progress');
+                if (typeof evt.merges === 'number' && evt.maxMerges) {
+                    const pct = Math.min(100, Math.round((evt.merges / evt.maxMerges) * 100));
+                    document.getElementById('vocab-fill').style.width = pct + '%';
+                    document.getElementById('vocab-progress-label').textContent =
+                        `Learning how you write… ${pct}%`;
+                }
+            } else if (evt.stage === 'vocab' && evt.done) {
+                document.getElementById('vocab-fill').style.width = '100%';
+                document.getElementById('vocab-progress-label').textContent = 'Vocabulary complete.';
+                document.getElementById('step-vocab-progress').querySelector('.progress-label')
+                    .classList.add('done');
+                renderVocab(evt.vocab, evt.vocabSize, evt.params);
+            }
+        }
+
+        function renderEmojis(emojis, total) {
+            const step = showStep('step-emojis');
+            const grid = document.getElementById('emoji-grid');
+            const sub = document.getElementById('emoji-sub');
+            sub.textContent = total > emojis.length
+                ? `top ${emojis.length} of ${total.toLocaleString()}`
+                : `${total} unique`;
+            grid.innerHTML = '';
+            emojis.forEach(([glyph, count], i) => {
+                const cell = document.createElement('div');
+                cell.className = 'emoji-cell';
+                cell.style.animationDelay = (i * 0.03) + 's';
+                cell.innerHTML =
+                    `<span class="emoji-glyph">${escapeHtml(glyph)}</span>` +
+                    `<span class="emoji-count">${count.toLocaleString()}</span>`;
+                grid.appendChild(cell);
+            });
+        }
+
+        function renderVocab(vocab, vocabSize, params) {
+            showStep('step-vocab');
+            const millions = (params / 1e6).toFixed(1);
+            document.getElementById('vocab-summary').innerHTML =
+                `${vocabSize.toLocaleString()} tokens ` +
+                `<span class="params">→ ~${millions}M parameters</span>`;
+            const grid = document.getElementById('vocab-grid');
+            grid.innerHTML = '';
+            const frag = document.createDocumentFragment();
+            for (const [id, token, kind] of vocab) {
+                const chip = document.createElement('span');
+                chip.className = 'vocab-chip ' + kind;
+                chip.textContent = displayToken(token, kind);
+                chip.title = `#${id} · ${kind}`;
+                frag.appendChild(chip);
+            }
+            grid.appendChild(frag);
+            showStep('step-train');
+        }
+
+        // Make control/whitespace tokens legible in the vocab grid.
+        function displayToken(token, kind) {
+            if (kind === 'special' || kind === 'emoji') return token;
+            if (token === ' ') return '␣';
+            if (token === '\n') return '⏎';
+            if (token === '\t') return '⇥';
+            // Replace leading/trailing spaces (common in merges) with a visible marker.
+            return token.replace(/^ /, '␣').replace(/ $/, '␣');
         }
 
         // Escape helper

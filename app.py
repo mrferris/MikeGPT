@@ -25,6 +25,8 @@ import resource
 import sqlite3
 import re
 import string
+import sys
+import subprocess
 
 app = Flask(__name__, static_folder="static")
 app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(16))
@@ -767,6 +769,11 @@ THEM_PATTERN = "<|Them|>"
 PRINTABLE = set(string.printable)
 
 
+# Running tally of messages whose attributedBody couldn't be parsed. Callers snapshot
+# this before/after a scan and report a single summary line instead of per-message spam.
+_attributed_skip_count = 0
+
+
 def extract_text(row_text, row_attributed, rowid=None):
     """Get clean message text from iMessage DB row."""
     # First try the plain text field
@@ -883,23 +890,25 @@ def extract_text(row_text, row_attributed, rowid=None):
         except Exception:
             pass
 
-        # If fallback parsing failed or returned nothing, skip this message
-        print(
-            f"WARNING: Could not extract attributedBody for rowid={rowid}, skipping message"
-        )
+        # Fallback parsing failed or returned nothing — count it and skip quietly.
+        # These are almost always attachment-only / tapback / app messages that carry
+        # no real text; the caller prints a single summary count.
+        global _attributed_skip_count
+        _attributed_skip_count += 1
         return None
 
 
-def get_formatted_conversation(contact_id):
+def _collect_messages_by_contact(wanted_contacts):
     """
-    Fetch a single conversation with full message details and formatting.
-    Returns the conversation exactly as it would appear in training data,
-    including auto-added <|ConversationStart|> tokens.
+    Single pass over every database, returning {contact_id: [ {role,text,date}, … ]}
+    for the requested contacts. Scanning the DBs once (instead of once per contact,
+    which is what the old per-contact rescan did) is the main data-gen speedup.
     """
-    conversation_messages = []
-    seen_messages = (
-        set()
-    )  # Track (db_path, rowid, date, text) tuples to prevent duplicates
+    global _attributed_skip_count
+    skip_start = _attributed_skip_count
+
+    by_contact = {}
+    seen = {}  # contact_id -> set of (date, is_from_me, text) keys, to dedup
 
     for db_path in DB_PATHS:
         if not os.path.exists(db_path):
@@ -939,19 +948,22 @@ def get_formatted_conversation(contact_id):
                 )
                 messages = cursor.fetchall()
 
-                # Check if this conversation is for the requested contact
+                # Which contact does this 1-on-1 chat belong to?
                 contact_match = None
                 for _, _, sender, _, _, _ in messages:
                     if sender and sender != SELF_ADDRESS:
                         contact_match = sender
                         break
 
-                if contact_match != contact_id:
+                if contact_match is None or contact_match not in wanted_contacts:
                     continue
 
                 # Skip convos with yourself
                 if any(m[2] == SELF_ADDRESS for m in messages if m[2]):
                     continue
+
+                bucket = by_contact.setdefault(contact_match, [])
+                seen_messages = seen.setdefault(contact_match, set())
 
                 # Apply filters and format messages
                 for rowid, date, sender, text, attrib, is_from_me in messages:
@@ -991,9 +1003,7 @@ def get_formatted_conversation(contact_id):
 
                     role = ME_PATTERN if is_from_me else THEM_PATTERN
 
-                    conversation_messages.append(
-                        {"role": role, "text": text, "date": date}
-                    )
+                    bucket.append({"role": role, "text": text, "date": date})
 
             conn.close()
 
@@ -1001,64 +1011,62 @@ def get_formatted_conversation(contact_id):
             print(f"Error reading database {db_path}: {e}")
             continue
 
-    # Sort all messages by date to ensure correct chronological order
-    conversation_messages.sort(key=lambda m: m["date"])
+    skipped = _attributed_skip_count - skip_start
+    if skipped:
+        print(f"Skipped {skipped} message(s) with unreadable attributedBody.")
 
-    # Merge successive "Them:" messages only if within 1 hour
+    return by_contact
+
+
+def _finalize_conversation(conversation_messages):
+    """Sort, merge rapid 'Them' bursts (≤1h), and compute auto <|ConversationStart|> indices."""
     from datetime import datetime
+
+    conversation_messages = sorted(conversation_messages, key=lambda m: m["date"])
 
     merged = []
     for msg in conversation_messages:
         should_merge = False
-
         if merged and merged[-1]["role"] == msg["role"] and msg["role"] == THEM_PATTERN:
-            # Check if messages are within 1 hour of each other
+            # Merge only if within 1 hour of the previous 'Them' message.
             try:
                 prev_time = datetime.fromisoformat(merged[-1]["date"].replace(" ", "T"))
                 curr_time = datetime.fromisoformat(msg["date"].replace(" ", "T"))
-                time_diff = (curr_time - prev_time).total_seconds()
-
-                # Merge if within 1 hour (3600 seconds)
-                if time_diff <= 3600:
+                if (curr_time - prev_time).total_seconds() <= 3600:
                     should_merge = True
             except:
-                # If date parsing fails, don't merge
                 pass
-
         if should_merge:
             merged[-1]["text"] += " " + msg["text"]
-            # Update date to the later message
             merged[-1]["date"] = msg["date"]
         else:
             merged.append(msg)
 
-    # Remove 'rowid' field before returning (only keep role, text, date)
-    for msg in merged:
-        msg.pop("rowid", None)
-
-    # Add auto-generated <|ConversationStart|> indices
-    # This detects where ConversationStart tokens WOULD be auto-added during generation
-    auto_start_indices = []
-    auto_start_indices.append(0)  # Always at beginning
-
-    # Detect 72+ hour breaks
+    # Auto <|ConversationStart|>: always at the start, then after any 72h+ gap.
+    auto_start_indices = [0]
     for idx in range(1, len(merged)):
         try:
-            prev_date = datetime.fromisoformat(
-                merged[idx - 1]["date"].replace(" ", "T")
-            )
+            prev_date = datetime.fromisoformat(merged[idx - 1]["date"].replace(" ", "T"))
             curr_date = datetime.fromisoformat(merged[idx]["date"].replace(" ", "T"))
-            time_diff = (curr_date - prev_date).total_seconds()
-
-            # 72 hours = 259200 seconds
-            if time_diff >= 259200:
+            if (curr_date - prev_date).total_seconds() >= 259200:
                 auto_start_indices.append(idx)
         except:
             pass
 
-    # Add metadata about auto-start indices
-    # Frontend can use this to render them differently or pre-populate the UI
     return {"messages": merged, "auto_conversation_starts": auto_start_indices}
+
+
+def get_formatted_conversation(contact_id):
+    """Fetch + format a single conversation (as it appears in training data)."""
+    by_contact = _collect_messages_by_contact({contact_id})
+    return _finalize_conversation(by_contact.get(contact_id, []))
+
+
+def get_all_formatted_conversations(contact_ids):
+    """Fetch + format many conversations in ONE db pass. Returns {contact_id: result}."""
+    wanted = set(contact_ids)
+    by_contact = _collect_messages_by_contact(wanted)
+    return {cid: _finalize_conversation(by_contact.get(cid, [])) for cid in wanted}
 
 
 def get_conversation_data():
@@ -1267,6 +1275,65 @@ def data_conversation_detail(contact_id):
     return jsonify(get_formatted_conversation(contact_id))
 
 
+TEXT_DATA_DIR = "data/text_data"
+TRAIN_DATASET_PATH = os.path.join(TEXT_DATA_DIR, "imessages_dataset.txt")
+VAL_DATASET_PATH = os.path.join(TEXT_DATA_DIR, "imessages_validation.txt")
+
+# Vocab / model config (mirrors model.py; kept here so the pipeline can size things
+# without importing torch). De-Mike-ifying these into per-user config is a later step.
+VOCAB_SIZE = 8192
+VOCAB_PATH = f"vocab/mikegpt_vocab_{VOCAB_SIZE}.json"
+MERGES_PATH = f"vocab/mikegpt_merges_{VOCAB_SIZE}.pkl"
+_ARCH = {"d_model": 256, "d_ff": 1344, "num_layers": 4}
+
+
+def write_conversations_to_file(contacts, output_file, conversation_starts):
+    """Write the selected conversations to `output_file` in training-data format.
+
+    Inserts <|ConversationStart|> at manual + auto (start / 72h-gap) indices and
+    terminates each conversation with <|endoftext|>. Returns the character count.
+    """
+    total_chars = 0
+    all_convos = get_all_formatted_conversations(contacts)  # one DB pass for all contacts
+    with open(output_file, "w", encoding="utf-8") as f:
+        for contact_id in contacts:
+            result = all_convos.get(contact_id)
+            if not result:
+                continue
+            messages = result["messages"]
+            if not messages:
+                continue
+
+            all_start_indices = set(conversation_starts.get(contact_id, [])) | set(
+                result["auto_conversation_starts"]
+            )
+
+            final_messages = []
+            for idx, msg in enumerate(messages):
+                if idx in all_start_indices:
+                    final_messages.append({"role": "", "text": "<|ConversationStart|>"})
+                final_messages.append(msg)
+
+            for msg in final_messages:
+                text = f"{msg['role']}{msg['text']}" if msg["role"] else msg["text"]
+                f.write(text)
+                total_chars += len(text)
+
+            f.write("<|endoftext|>")
+            total_chars += len("<|endoftext|>")
+    return total_chars
+
+
+def estimate_param_count(vocab_size):
+    """Total transformer parameters for the given vocab size (matches model.py arch)."""
+    d, f, layers = _ARCH["d_model"], _ARCH["d_ff"], _ARCH["num_layers"]
+    return (
+        2 * vocab_size * d  # token embedding + output head
+        + layers * (4 * d * d + 3 * d * f + 2 * d)  # attention + SwiGLU + 2 norms
+        + d  # final norm
+    )
+
+
 @app.route("/api/data/generate-dataset", methods=["POST"])
 def generate_dataset():
     """
@@ -1275,79 +1342,132 @@ def generate_dataset():
     - selected_contacts: list of contact IDs to include in training
     - validation_contacts: list of contact IDs to include in validation
     - conversation_starts: dict mapping contact_id -> list of message indices where to insert <|ConversationStart|>
-
-    Automatically inserts <|ConversationStart|> at:
-    1. Beginning of each conversation
-    2. After 72+ hour breaks in conversation
     """
     data = request.json
     selected_contacts = data.get("selected_contacts", [])
     validation_contacts = data.get("validation_contacts", [])
     conversation_starts = data.get("conversation_starts", {})
 
-    # Create output directory if it doesn't exist
-    output_dir = "data/text_data"
-    os.makedirs(output_dir, exist_ok=True)
-
-    train_output_file = os.path.join(output_dir, "imessages_dataset.txt")
-    val_output_file = os.path.join(output_dir, "imessages_validation.txt")
-
-    def write_conversations(contacts, output_file):
-        """Helper to write conversations to a file."""
-        with open(output_file, "w", encoding="utf-8") as f:
-            for contact_id in contacts:
-                result = get_formatted_conversation(contact_id)
-                messages = result["messages"]
-                auto_conversation_starts = result["auto_conversation_starts"]
-
-                if not messages:
-                    continue
-
-                # Get manual indices where we should insert <|ConversationStart|>
-                manual_start_indices = set(conversation_starts.get(contact_id, []))
-
-                # Get auto-generated indices
-                auto_start_indices = set(auto_conversation_starts)
-
-                # Combine manual and automatic indices
-                all_start_indices = manual_start_indices | auto_start_indices
-
-                # Insert conversation start tokens
-                final_messages = []
-                for idx, msg in enumerate(messages):
-                    # Insert conversation start token if needed
-                    if idx in all_start_indices:
-                        final_messages.append(
-                            {"role": "", "text": "<|ConversationStart|>"}
-                        )
-                    final_messages.append(msg)
-
-                # Write to file
-                for msg in final_messages:
-                    if msg["role"]:  # Normal message
-                        f.write(f"{msg['role']}{msg['text']}")
-                    else:  # Special token
-                        f.write(msg["text"])
-
-                f.write("<|endoftext|>")  # End of conversation marker
-
-    # Write training data
-    write_conversations(selected_contacts, train_output_file)
-
-    # Write validation data if there are validation contacts
+    os.makedirs(TEXT_DATA_DIR, exist_ok=True)
+    write_conversations_to_file(
+        selected_contacts, TRAIN_DATASET_PATH, conversation_starts
+    )
     if validation_contacts:
-        write_conversations(validation_contacts, val_output_file)
+        write_conversations_to_file(
+            validation_contacts, VAL_DATASET_PATH, conversation_starts
+        )
 
-    # Return success with file paths
     return jsonify(
         {
             "success": True,
-            "training_file": train_output_file,
-            "validation_file": val_output_file if validation_contacts else None,
+            "training_file": TRAIN_DATASET_PATH,
+            "validation_file": VAL_DATASET_PATH if validation_contacts else None,
             "training_count": len(selected_contacts),
             "validation_count": len(validation_contacts),
         }
     )
+
+
+@app.route("/api/pipeline/build-vocab", methods=["POST"])
+def pipeline_build_vocab():
+    """
+    Stream (SSE) the first half of the Create-ThemGPT pipeline: write the training
+    dataset, surface the top emojis, train the BPE vocab, then reveal the full vocab.
+
+    Body: {selected_contacts, conversation_starts}. Everything runs locally.
+    """
+    data = request.get_json(silent=True) or {}
+    selected_contacts = data.get("selected_contacts", [])
+    conversation_starts = data.get("conversation_starts", {})
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+
+    def stream():
+        try:
+            # 1) Write the training dataset from the selected conversations.
+            os.makedirs(TEXT_DATA_DIR, exist_ok=True)
+            chars = write_conversations_to_file(
+                selected_contacts, TRAIN_DATASET_PATH, conversation_starts
+            )
+            yield f"data: {json.dumps({'stage': 'dataset', 'done': True, 'chars': chars})}\n\n"
+
+            # 2) Emojis (cheap pure-text pass). The vocab includes every emoji in the
+            #    data (needed for byte-range classification below), but we only *show*
+            #    the ones I use — the emojis in my own (<|Me|>) messages.
+            from tokenization import emoji_counts_ranked, my_emoji_counts_ranked
+
+            emoji_count = len(emoji_counts_ranked(TRAIN_DATASET_PATH))  # all — for byte_start
+            mine = my_emoji_counts_ranked(TRAIN_DATASET_PATH)
+            top = [[e, c] for e, c in mine[:40]]
+            yield f"data: {json.dumps({'stage': 'emojis', 'emojis': top, 'total': len(mine)})}\n\n"
+
+            # 3) Train the BPE vocab in a subprocess (isolates multiprocessing.Pool).
+            yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training'})}\n\n"
+            os.makedirs("vocab", exist_ok=True)
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "tokenization.py",
+                    TRAIN_DATASET_PATH,
+                    "--vocab-size",
+                    str(VOCAB_SIZE),
+                    "--output-vocab",
+                    VOCAB_PATH,
+                    "--output-merges",
+                    MERGES_PATH,
+                    "--no-encode",
+                ],
+                cwd=repo_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            for line in proc.stdout:  # forward progress from the tokenizer subprocess
+                line = line.strip()
+                if not line:
+                    continue
+                if line.startswith("PROGRESS merges "):
+                    try:
+                        _, _, done, total = line.split()
+                        yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'merges': int(done), 'maxMerges': int(total)})}\n\n"
+                    except ValueError:
+                        pass
+                else:
+                    yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'log': line})}\n\n"
+            proc.wait()
+            if proc.returncode != 0:
+                yield f"data: {json.dumps({'error': f'Vocab training failed (exit {proc.returncode})'})}\n\n"
+                return
+
+            # 4) Reveal the full vocab (id order) + computed model size.
+            with open(os.path.join(repo_dir, VOCAB_PATH)) as f:
+                vocab_hex = json.load(f)
+            byte_start = 10 + emoji_count  # 4 core + 6 reaction + emojis, then 256 bytes
+            byte_end = byte_start + 256
+            vocab = []
+            for tid in range(len(vocab_hex)):
+                raw = bytes.fromhex(vocab_hex[str(tid)])
+                token = raw.decode("utf-8", errors="replace")
+                if tid < 10:
+                    kind = "special"
+                elif tid < byte_start:
+                    kind = "emoji"
+                elif tid < byte_end:
+                    kind = "byte"
+                else:
+                    kind = "merge"
+                vocab.append([tid, token, kind])
+            payload = {
+                "stage": "vocab",
+                "done": True,
+                "vocab": vocab,
+                "vocabSize": len(vocab),
+                "params": estimate_param_count(len(vocab)),
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+
+    return Response(stream_with_context(stream()), mimetype="text/event-stream")
 
 
 @app.route("/<path:path>")

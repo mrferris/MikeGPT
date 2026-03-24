@@ -4,7 +4,15 @@ mikegpt.com
   <img src="static/images/mikegpt-chat.png" alt="MikeGPT" width="700">
 </p>
 
-An effort to instill my taste in speaking (or lack of!) into sand. Pre-training a transformer model on nothing but every text I've sent in the past decade. 
+An uphill effort to instill my taste in speaking into sand. Pre-training a transformer model on nothing but every text I've sent in the past decade. 
+
+# Overview 
+
+MikeGPT is created via a pipeline:
+
+**Data Dashboard**
+
+
 
 ## Setup
 
@@ -41,16 +49,13 @@ MikeRL is an interactive token tree explorer for reinforcement learning. Navigat
 
 ## Data Dashboard
 
-iMessage extraction is served by the main app. Pass a `chat.db` with `--db`
-(defaults to `~/Library/Messages/chat.db`):
+Extract and curate iMessage training data:
 
 ```bash
-python app.py --checkpoint checkpoints/pretrained.pt --db ~/Library/Messages/chat.db
+python data_dashboard.py --db ~/Library/Messages/chat.db
 ```
 
-The data endpoints live under `/api/data/*` (`/api/data/conversations`,
-`/api/data/conversation/<contact_id>`, `/api/data/generate-dataset`) and export
-training data to `data/text_data/`.
+Open [http://localhost:5001](http://localhost:5001) to browse conversations, select training data, and export to `data/text_data/`.
 
 ## Train a Tokenizer
 

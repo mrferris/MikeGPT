@@ -17,55 +17,76 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "artisinal-lm"))
 from lm.tokenization.bpe import train_bpe, Tokenizer
 
 
+# Pattern that matches proper emoji sequences (base + modifiers, but NOT complex ZWJ sequences)
+EMOJI_PATTERN = re.compile(
+    "(?:"
+    # Flags (pairs of regional indicator letters)
+    "[\U0001f1e0-\U0001f1ff]{2}|"
+    # Emoji with optional skin tone and variation selector
+    # But NOT followed by ZWJ (to avoid complex sequences)
+    "[\U0001f600-\U0001f64f]"  # Emoticons
+    "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"  # Optional skin tone + variation selector, not followed by ZWJ
+    "[\U0001f300-\U0001f5ff]"  # Symbols & pictographs
+    "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
+    "[\U0001f680-\U0001f6ff]"  # Transport & map symbols
+    "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
+    "[\U0001f900-\U0001f9ff]"  # Supplemental symbols
+    "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
+    "[\U0001fa00-\U0001faff]"  # Extended pictographs
+    "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
+    # Miscellaneous symbols with optional skin tone and variation selector
+    "[\U00002600-\U000027bf](?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?|"
+    # Other special symbols with optional skin tone and variation selector
+    "[\u2300-\u23ff](?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?|"
+    "[\u2640-\u2642][\ufe0f]?"
+    ")",
+    flags=re.UNICODE,
+)
+
+
+def emoji_counts_ranked(input_path: str) -> list[tuple[str, int]]:
+    """
+    Return every unique emoji in the file with its occurrence count, most-frequent
+    first \u2014 the exact order the emojis occupy at the top of the vocabulary.
+    """
+    with open(input_path, "r", encoding="utf-8") as f:
+        text = f.read()
+    return Counter(EMOJI_PATTERN.findall(text)).most_common()
+
+
+# Splits training text into segments while keeping the role/control tokens as delimiters.
+_ROLE_SPLIT = re.compile(r"(<\|Me\|>|<\|Them\|>|<\|ConversationStart\|>|<\|endoftext\|>)")
+
+
+def my_emoji_counts_ranked(input_path: str) -> list[tuple[str, int]]:
+    """
+    Count emojis that appear only in *my* (<|Me|>) messages, most-frequent first.
+
+    The dataset interleaves `<|Them|>…` and `<|Me|>…` segments; we tally emojis only
+    inside the segments that follow a `<|Me|>` token — the emojis I actually use.
+    """
+    with open(input_path, "r", encoding="utf-8") as f:
+        text = f.read()
+
+    counter: Counter = Counter()
+    current_is_me = False
+    for part in _ROLE_SPLIT.split(text):
+        if part == "<|Me|>":
+            current_is_me = True
+        elif part in ("<|Them|>", "<|ConversationStart|>", "<|endoftext|>"):
+            current_is_me = False
+        elif current_is_me:
+            counter.update(EMOJI_PATTERN.findall(part))
+    return counter.most_common()
+
+
 def extract_emojis_from_file(input_path: str) -> list[str]:
     """
     Extract all unique emojis from a text file.
 
-    Returns a sorted list of unique emoji strings, including both full sequences
-    and their base components
+    Returns a list of unique emoji strings ordered by frequency (most common first).
     """
-    # Read the file
-    with open(input_path, "r", encoding="utf-8") as f:
-        text = f.read()
-
-    # Pattern that matches proper emoji sequences (base + modifiers, but NOT complex ZWJ sequences)
-    emoji_pattern = re.compile(
-        "(?:"
-        # Flags (pairs of regional indicator letters)
-        "[\U0001f1e0-\U0001f1ff]{2}|"
-        # Emoji with optional skin tone and variation selector
-        # But NOT followed by ZWJ (to avoid complex sequences)
-        "[\U0001f600-\U0001f64f]"  # Emoticons
-        "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"  # Optional skin tone + variation selector, not followed by ZWJ
-        "[\U0001f300-\U0001f5ff]"  # Symbols & pictographs
-        "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
-        "[\U0001f680-\U0001f6ff]"  # Transport & map symbols
-        "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
-        "[\U0001f900-\U0001f9ff]"  # Supplemental symbols
-        "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
-        "[\U0001fa00-\U0001faff]"  # Extended pictographs
-        "(?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?(?!\u200d)|"
-        # Miscellaneous symbols with optional skin tone and variation selector
-        "[\U00002600-\U000027bf](?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?|"
-        # Other special symbols with optional skin tone and variation selector
-        "[\u2300-\u23ff](?:[\U0001f3fb-\U0001f3ff])?[\ufe0f]?|"
-        "[\u2640-\u2642][\ufe0f]?"
-        ")",
-        flags=re.UNICODE,
-    )
-
-    # Find all emoji sequences
-    emoji_sequences = emoji_pattern.findall(text)
-
-    # Count emoji occurrences
-    emoji_counts = Counter(emoji_sequences)
-
-    # Sort by frequency
-    unique_emojis = sorted(
-        emoji_counts.keys(), key=lambda x: emoji_counts[x], reverse=True
-    )
-
-    return unique_emojis
+    return [emoji for emoji, _count in emoji_counts_ranked(input_path)]
 
 
 def generate_vocab(
@@ -127,8 +148,14 @@ def generate_vocab(
     print(f"Total special tokens: {len(special_tokens)}")
     print(f"Training BPE with vocab_size={vocab_size}...")
 
-    # Train BPE
-    vocab, merges = train_bpe(input_path, vocab_size, special_tokens)
+    # Train BPE. Emit machine-readable progress so callers (e.g. the pipeline SSE
+    # endpoint) can render a determinate progress bar over the merge loop.
+    def _report(done: int, total: int) -> None:
+        print(f"PROGRESS merges {done} {total}", flush=True)
+
+    vocab, merges = train_bpe(
+        input_path, vocab_size, special_tokens, progress_callback=_report
+    )
 
     print(f"Trained vocabulary size: {len(vocab)}")
     print(f"Number of merges: {len(merges)}")
