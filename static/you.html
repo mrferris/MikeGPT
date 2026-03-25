@@ -592,6 +592,24 @@
         .vocab-chip.emoji   { background: rgba(10, 10, 10, 0.02); font-size: 15px; }
         .vocab-chip.byte    { color: var(--sub); }
         .vocab-chip.merge   { background: var(--bg); }
+
+        /* error block — surfaces the actual failure detail so it's diagnosable */
+        .error-head { color: var(--ink); }
+        .error-detail {
+            margin-top: 10px;
+            padding: 14px 16px;
+            border: 1px solid var(--panel-border);
+            border-radius: 12px;
+            background: rgba(10, 10, 10, 0.03);
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--sub);
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-x: auto;
+        }
+        .error-detail:empty { display: none; }
     </style>
 </head>
 <body>
@@ -667,6 +685,11 @@
 
         <div class="build-step" id="step-train" hidden>
             <div class="step-head">Training <span class="step-sub">coming next</span></div>
+        </div>
+
+        <div class="build-step" id="step-error" hidden>
+            <div class="step-head error-head" id="error-head"></div>
+            <pre class="error-detail" id="error-detail"></pre>
         </div>
     </section>
     <div class="tooltip"></div>
@@ -1590,14 +1613,23 @@
                 }
             } catch (err) {
                 console.error(err);
-                const t = document.getElementById('data-status-text');
-                t.textContent = 'Something went wrong: ' + err.message;
+                showBuildError(err.message);
             }
+        }
+
+        // Surface a pipeline failure with its actual detail (subprocess output),
+        // and stop any in-progress spinner so it doesn't look like it's still working.
+        function showBuildError(message, detail) {
+            const label = document.getElementById('vocab-progress-label');
+            if (label) label.textContent = 'Something went wrong.';
+            document.getElementById('error-head').textContent = 'Error: ' + message;
+            document.getElementById('error-detail').textContent = detail || '';
+            showStep('step-error');
         }
 
         function handlePipelineEvent(evt) {
             if (evt.error) {
-                document.getElementById('data-status-text').textContent = 'Error: ' + evt.error;
+                showBuildError(evt.error, evt.detail);
                 return;
             }
             if (evt.stage === 'dataset') {

@@ -55,13 +55,25 @@ class Model:
         with open(f"vocab/mikegpt_vocab_{vocab_size}.json") as f:
             vocab_json = json.load(f)
 
-        # Extract emojis from vocab (tokens 10-282)
+        # Extract emoji special tokens. They occupy the ids right after the 10 core +
+        # reaction tokens, up to the first single-byte token (the start of the 256-byte
+        # block). Detecting the boundary — rather than hardcoding 10..282 — means the
+        # emoji count can vary (e.g. only-my-emojis vocabs) without misreading byte
+        # tokens as emojis.
+        byte_start = None
+        for token_id in range(10, vocab_size):
+            entry = vocab_json.get(str(token_id))
+            if entry is None:
+                continue
+            if len(bytes.fromhex(entry)) == 1:  # first raw byte token
+                byte_start = token_id
+                break
+
         emojis = []
-        for token_id in range(10, 283):
-            if str(token_id) in vocab_json:
-                hex_bytes = vocab_json[str(token_id)]
-                emoji = bytes.fromhex(hex_bytes).decode("utf-8", errors="replace")
-                emojis.append(emoji)
+        for token_id in range(10, byte_start if byte_start is not None else 10):
+            hex_bytes = vocab_json[str(token_id)]
+            emoji = bytes.fromhex(hex_bytes).decode("utf-8", errors="replace")
+            emojis.append(emoji)
 
         # Define special tokens (core + reactions + emojis)
         special_tokens = [

@@ -58,6 +58,12 @@ def emoji_counts_ranked(input_path: str) -> list[tuple[str, int]]:
 _ROLE_SPLIT = re.compile(r"(<\|Me\|>|<\|Them\|>|<\|ConversationStart\|>|<\|endoftext\|>)")
 
 
+# An emoji earns its own single token only if I've actually sent it this many times.
+# One-offs (a goose I used once three years ago) fall back to multi-byte encoding —
+# they're not "my" emojis, and rare tokens train poorly anyway.
+MIN_EMOJI_COUNT = 5
+
+
 def my_emoji_counts_ranked(input_path: str) -> list[tuple[str, int]]:
     """
     Count emojis that appear only in *my* (<|Me|>) messages, most-frequent first.
@@ -78,6 +84,15 @@ def my_emoji_counts_ranked(input_path: str) -> list[tuple[str, int]]:
         elif current_is_me:
             counter.update(EMOJI_PATTERN.findall(part))
     return counter.most_common()
+
+
+def my_emoji_tokens(input_path: str) -> list[tuple[str, int]]:
+    """
+    The emojis that become single vocab tokens: mine (<|Me|>), sent at least
+    MIN_EMOJI_COUNT times, most-frequent first. Everything below the threshold falls
+    back to bytes. Shared by the vocab builder and the pipeline display so they agree.
+    """
+    return [(e, c) for e, c in my_emoji_counts_ranked(input_path) if c >= MIN_EMOJI_COUNT]
 
 
 def extract_emojis_from_file(input_path: str) -> list[str]:
@@ -104,7 +119,7 @@ def generate_vocab(
         vocab_size: Total vocabulary size (including special tokens)
         output_vocab_path: Path to save the vocabulary JSON file
         output_merges_path: Path to save the merges pickle file
-        include_emojis: Whether to automatically extract and include emojis as special tokens
+        include_emojis: Whether to include emojis as special tokens
 
     Returns:
         The trained tokenizer
@@ -112,7 +127,8 @@ def generate_vocab(
     The special tokens are added in this order:
     1. Core special tokens: <|endoftext|>, <|Me|>, <|Them|>, <|ConversationStart|>
     2. Reaction tokens: <|Loved|>, <|Liked|>, <|Laughed at|>, <|Disliked|>, <|Questioned|>, <|Emphasized|>
-    3. Emojis: All unique emojis found in the input file (if include_emojis=True)
+    3. Emojis: only the ones I send (<|Me|>) at least MIN_EMOJI_COUNT times; emojis I
+       rarely/never use fall back to multi-byte encoding
     4. Byte tokens: All 256 byte values
     5. BPE merges: Learned byte-pair merges up to vocab_size
     """
@@ -137,11 +153,11 @@ def generate_vocab(
     # Combine special tokens
     special_tokens = core_special_tokens + reaction_tokens
 
-    # Extract and add emojis if requested
+    # Extract and add emojis if requested — only the ones I actually send (>= threshold).
     if include_emojis:
-        print(f"Extracting emojis from {input_path}...")
-        emojis = extract_emojis_from_file(input_path)
-        print(f"Found {len(emojis)} unique emojis")
+        print(f"Extracting my (<|Me|>) emojis from {input_path}...")
+        emojis = [e for e, _ in my_emoji_tokens(input_path)]
+        print(f"Found {len(emojis)} emojis I use (sent >= {MIN_EMOJI_COUNT}x)")
         print(emojis)
         special_tokens.extend(emojis)
 

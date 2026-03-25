@@ -1390,13 +1390,13 @@ def pipeline_build_vocab():
             )
             yield f"data: {json.dumps({'stage': 'dataset', 'done': True, 'chars': chars})}\n\n"
 
-            # 2) Emojis (cheap pure-text pass). The vocab includes every emoji in the
-            #    data (needed for byte-range classification below), but we only *show*
-            #    the ones I use — the emojis in my own (<|Me|>) messages.
-            from tokenization import emoji_counts_ranked, my_emoji_counts_ranked
+            # 2) Emojis (cheap pure-text pass). Only the emojis I actually send (mine,
+            #    >= threshold) become single-token specials; the rest fall back to bytes.
+            #    This is exactly the vocab's emoji-token set — and what we display.
+            from tokenization import my_emoji_tokens
 
-            emoji_count = len(emoji_counts_ranked(TRAIN_DATASET_PATH))  # all — for byte_start
-            mine = my_emoji_counts_ranked(TRAIN_DATASET_PATH)
+            mine = my_emoji_tokens(TRAIN_DATASET_PATH)
+            emoji_count = len(mine)  # == number of emoji special tokens in the vocab
             top = [[e, c] for e, c in mine[:40]]
             yield f"data: {json.dumps({'stage': 'emojis', 'emojis': top, 'total': len(mine)})}\n\n"
 
@@ -1421,10 +1421,13 @@ def pipeline_build_vocab():
                 stderr=subprocess.STDOUT,
                 text=True,
             )
+            output_tail = []  # keep recent output so we can explain a failure
             for line in proc.stdout:  # forward progress from the tokenizer subprocess
                 line = line.strip()
                 if not line:
                     continue
+                output_tail.append(line)
+                del output_tail[:-40]  # keep only the last 40 lines
                 if line.startswith("PROGRESS merges "):
                     try:
                         _, _, done, total = line.split()
@@ -1435,7 +1438,16 @@ def pipeline_build_vocab():
                     yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'log': line})}\n\n"
             proc.wait()
             if proc.returncode != 0:
-                yield f"data: {json.dumps({'error': f'Vocab training failed (exit {proc.returncode})'})}\n\n"
+                detail = "\n".join(output_tail[-15:])
+                print(
+                    f"[pipeline] vocab training failed (exit {proc.returncode}):\n{detail}",
+                    file=sys.stderr,
+                )
+                payload = {
+                    "error": f"Vocab training failed (exit {proc.returncode})",
+                    "detail": detail,
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
                 return
 
             # 4) Reveal the full vocab (id order) + computed model size.
