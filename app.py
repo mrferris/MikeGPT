@@ -27,6 +27,7 @@ import re
 import string
 import sys
 import subprocess
+import threading
 
 app = Flask(__name__, static_folder="static")
 app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(16))
@@ -1286,6 +1287,18 @@ VOCAB_PATH = f"vocab/mikegpt_vocab_{VOCAB_SIZE}.json"
 MERGES_PATH = f"vocab/mikegpt_merges_{VOCAB_SIZE}.pkl"
 _ARCH = {"d_model": 256, "d_ff": 1344, "num_layers": 4}
 
+# Encoded training data (uint16 .npy) the model trains on.
+ENCODED_DIR = "data/encoded"
+TRAIN_NPY_PATH = os.path.join(ENCODED_DIR, "train.npy")
+
+# Training run config (current MikeGPT architecture; tunable). d_model/d_ff/layers
+# live in _ARCH above; these are the run knobs the "Begin Training" step uses.
+TRAIN_NUM_HEADS = 4
+TRAIN_CONTEXT_LENGTH = 256
+TRAIN_BATCH_SIZE = 32
+TRAIN_STEPS = 2000
+TRAIN_DEVICE = "mps"
+
 
 def write_conversations_to_file(contacts, output_file, conversation_starts):
     """Write the selected conversations to `output_file` in training-data format.
@@ -1400,7 +1413,9 @@ def pipeline_build_vocab():
             top = [[e, c] for e, c in mine[:40]]
             yield f"data: {json.dumps({'stage': 'emojis', 'emojis': top, 'total': len(mine)})}\n\n"
 
-            # 3) Train the BPE vocab in a subprocess (isolates multiprocessing.Pool).
+            # 3) Train the BPE vocab AND encode the dataset in a subprocess (isolates
+            #    multiprocessing.Pool). Encoding writes data/encoded/train.npy — the
+            #    uint16 array the model trains on.
             yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training'})}\n\n"
             os.makedirs("vocab", exist_ok=True)
             proc = subprocess.Popen(
@@ -1414,7 +1429,8 @@ def pipeline_build_vocab():
                     VOCAB_PATH,
                     "--output-merges",
                     MERGES_PATH,
-                    "--no-encode",
+                    "--encoded-output-dir",
+                    ENCODED_DIR,
                 ],
                 cwd=repo_dir,
                 stdout=subprocess.PIPE,
@@ -1434,6 +1450,8 @@ def pipeline_build_vocab():
                         yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'merges': int(done), 'maxMerges': int(total)})}\n\n"
                     except ValueError:
                         pass
+                elif line.startswith("Encoding "):
+                    yield f"data: {json.dumps({'stage': 'vocab', 'status': 'encoding'})}\n\n"
                 else:
                     yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'log': line})}\n\n"
             proc.wait()
@@ -1468,18 +1486,190 @@ def pipeline_build_vocab():
                 else:
                     kind = "merge"
                 vocab.append([tid, token, kind])
+            # Count the encoded training tokens (uint16 → 2 bytes each) without loading
+            # the whole array.
+            train_tokens = None
+            npy_path = os.path.join(repo_dir, TRAIN_NPY_PATH)
+            if os.path.exists(npy_path):
+                import numpy as np
+
+                train_tokens = int(np.load(npy_path, mmap_mode="r").shape[0])
+
             payload = {
                 "stage": "vocab",
                 "done": True,
                 "vocab": vocab,
                 "vocabSize": len(vocab),
                 "params": estimate_param_count(len(vocab)),
+                "trainTokens": train_tokens,
             }
             yield f"data: {json.dumps(payload)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
 
     return Response(stream_with_context(stream()), mimetype="text/event-stream")
+
+
+class TrainingRun:
+    """
+    A single training run, decoupled from any HTTP connection. A background thread
+    reads the subprocess output into an append-only event buffer; SSE viewers replay
+    that buffer from an offset and tail new events, so a dropped/reconnected browser
+    never interrupts training. Only an explicit stop ends the run.
+    """
+
+    def __init__(self, proc):
+        self.proc = proc
+        self.events = []  # append-only list of event dicts (progress / terminal)
+        self.done = False
+        self._cond = threading.Condition()
+
+    def _append(self, evt, done=False):
+        with self._cond:
+            self.events.append(evt)
+            if done:
+                self.done = True
+            self._cond.notify_all()
+
+    def snapshot(self, start):
+        """Return (events_from_start, done) once there's something new or the run ends."""
+        with self._cond:
+            while start >= len(self.events) and not self.done:
+                self._cond.wait(timeout=10)
+                break  # wake to emit a heartbeat, then the caller re-snapshots
+            return self.events[start:], (self.done and start + len(self.events[start:]) >= len(self.events))
+
+    def read_loop(self):
+        output_tail = []
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            output_tail.append(line)
+            del output_tail[:-40]
+            marker = line.find("PROGRESS step ")
+            if marker != -1:
+                parts = line[marker:].split()
+                try:
+                    evt = {
+                        "stage": "train",
+                        "status": "training",
+                        "step": int(parts[2]),
+                        "totalSteps": int(parts[3]),
+                        "loss": float(parts[5]),
+                    }
+                    if "val" in parts:
+                        evt["valLoss"] = float(parts[parts.index("val") + 1])
+                    self._append(evt)
+                except (ValueError, IndexError):
+                    pass
+        self.proc.wait()
+        rc = self.proc.returncode
+        if rc == 0:
+            self._append({"stage": "train", "done": True}, done=True)
+        elif rc in (-15, -9):  # SIGTERM / SIGKILL — user stopped it
+            self._append({"stage": "train", "stopped": True}, done=True)
+        else:
+            detail = "\n".join(output_tail[-15:])
+            print(f"[pipeline] training failed (exit {rc}):\n{detail}", file=sys.stderr)
+            self._append({"error": f"Training failed (exit {rc})", "detail": detail}, done=True)
+
+    def stop(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+# The current training run (survives SSE disconnects; only /stop ends it).
+_training_run = None
+
+
+@app.route("/api/pipeline/train", methods=["POST"])
+def pipeline_train():
+    """
+    Start a training run in the background and return immediately. Progress is watched
+    via the separate (reconnectable) /api/pipeline/train/stream SSE endpoint. Runs
+    artisinal-lm's train_model.py with the current MikeGPT architecture, locally.
+    """
+    global _training_run
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+    artisinal_dir = os.path.join(os.path.dirname(repo_dir), "artisinal-lm")
+    train_npy = os.path.join(repo_dir, TRAIN_NPY_PATH)
+
+    if not os.path.exists(os.path.join(artisinal_dir, "train_model.py")):
+        return jsonify({"error": "artisinal-lm not found next to this repo (expected ../artisinal-lm/train_model.py)"}), 400
+    if not os.path.exists(train_npy):
+        return jsonify({"error": "No encoded training data. Build the vocabulary first."}), 400
+    if _training_run is not None and not _training_run.done:
+        return jsonify({"error": "A training run is already in progress."}), 409
+
+    cmd = [
+        sys.executable, "train_model.py",
+        "--training-data-path", train_npy,
+        "--d-model", str(_ARCH["d_model"]),
+        "--d-ff", str(_ARCH["d_ff"]),
+        "--num-layers", str(_ARCH["num_layers"]),
+        "--num-heads", str(TRAIN_NUM_HEADS),
+        "--context-length", str(TRAIN_CONTEXT_LENGTH),
+        "--vocab-size", str(VOCAB_SIZE),
+        "--batch-size", str(TRAIN_BATCH_SIZE),
+        "--training-steps", str(TRAIN_STEPS),
+        "--device", TRAIN_DEVICE,
+        "--run-name", "yougpt",
+        "--mfu-interval", str(TRAIN_STEPS + 1),  # skip MFU (avoids accelerator sync issues)
+        "--disable-wandb", "--disable-tensorboard", "--progress-stdout",
+    ]
+    proc = subprocess.Popen(
+        cmd, cwd=artisinal_dir,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    run = TrainingRun(proc)
+    run._append({"stage": "train", "status": "starting", "totalSteps": TRAIN_STEPS})
+    threading.Thread(target=run.read_loop, daemon=True).start()
+    _training_run = run
+    return jsonify({"started": True, "totalSteps": TRAIN_STEPS})
+
+
+@app.route("/api/pipeline/train/stream", methods=["GET"])
+def pipeline_train_stream():
+    """SSE view of the current run's progress buffer, resumable via ?from=<count>."""
+    run = _training_run
+    if run is None:
+        return Response(
+            f"data: {json.dumps({'error': 'No training run in progress.'})}\n\n",
+            mimetype="text/event-stream",
+        )
+    try:
+        start = max(0, int(request.args.get("from", 0)))
+    except ValueError:
+        start = 0
+
+    def stream():
+        idx = start
+        while True:
+            new, finished = run.snapshot(idx)
+            for evt in new:
+                yield f"data: {json.dumps(evt)}\n\n"
+            idx += len(new)
+            if not new:
+                yield ": ping\n\n"  # heartbeat keeps the connection warm between steps
+            if run.done and idx >= len(run.events):
+                break
+
+    return Response(stream_with_context(stream()), mimetype="text/event-stream")
+
+
+@app.route("/api/pipeline/train/stop", methods=["POST"])
+def pipeline_train_stop():
+    """Stop the in-progress training run, if any."""
+    run = _training_run
+    if run is not None and not run.done:
+        run.stop()
+        return jsonify({"stopped": True})
+    return jsonify({"stopped": False})
 
 
 @app.route("/<path:path>")
@@ -1531,4 +1721,6 @@ if __name__ == "__main__":
 
     # Create static folder if it doesn't exist
     os.makedirs("static", exist_ok=True)
-    app.run(debug=False, port=5002, host="0.0.0.0")
+    # threaded=True so the training stream + control endpoints (stop) can be served
+    # concurrently — a single-threaded server would block Stop behind the live stream.
+    app.run(debug=False, port=5002, host="0.0.0.0", threaded=True)

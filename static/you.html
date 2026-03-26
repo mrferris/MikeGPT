@@ -593,6 +593,24 @@
         .vocab-chip.byte    { color: var(--sub); }
         .vocab-chip.merge   { background: var(--bg); }
 
+        /* training section */
+        .train-facts { display: flex; flex-direction: column; gap: 0; margin-bottom: 22px; max-width: 460px; }
+        .train-fact {
+            display: flex; justify-content: space-between; align-items: baseline;
+            padding: 12px 0; border-bottom: 1px solid var(--row-line);
+        }
+        .train-fact-label { color: var(--sub); font-size: 14px; }
+        .train-fact-value { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+        .train-btn { display: inline-flex; align-self: flex-start; margin: 4px 0 0; }
+        .train-live { margin-top: 26px; }
+        .loss-graph {
+            display: block; width: 100%; height: 220px; margin-top: 16px;
+            border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg);
+        }
+        .loss-graph[hidden] { display: none; }
+        .loss-graph .loss-line { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+        .loss-graph text { fill: var(--sub); font-size: 11px; font-family: -apple-system, sans-serif; }
+
         /* error block — surfaces the actual failure detail so it's diagnosable */
         .error-head { color: var(--ink); }
         .error-detail {
@@ -684,7 +702,23 @@
         </div>
 
         <div class="build-step" id="step-train" hidden>
-            <div class="step-head">Training <span class="step-sub">coming next</span></div>
+            <div class="step-head">Training</div>
+            <div class="train-facts">
+                <div class="train-fact">
+                    <span class="train-fact-label">Training dataset size</span>
+                    <span class="train-fact-value" id="train-tokens">—</span>
+                </div>
+                <div class="train-fact">
+                    <span class="train-fact-label">Recommended model size</span>
+                    <span class="train-fact-value" id="train-params">—</span>
+                </div>
+            </div>
+            <button class="generate-btn train-btn" id="train-btn" onclick="startTraining()">Begin Training</button>
+            <div class="train-live" id="train-live" hidden>
+                <div class="progress-track"><div class="progress-fill" id="train-fill"></div></div>
+                <div class="progress-label" id="train-progress-label"></div>
+                <svg class="loss-graph" id="loss-graph" hidden></svg>
+            </div>
         </div>
 
         <div class="build-step" id="step-error" hidden>
@@ -1639,6 +1673,9 @@
                     `Read ${evt.chars.toLocaleString()} characters of conversation.`;
             } else if (evt.stage === 'emojis') {
                 renderEmojis(evt.emojis, evt.total);
+            } else if (evt.stage === 'vocab' && evt.status === 'encoding') {
+                document.getElementById('vocab-fill').style.width = '100%';
+                document.getElementById('vocab-progress-label').textContent = 'Encoding your messages…';
             } else if (evt.stage === 'vocab' && evt.status === 'training') {
                 const step = document.getElementById('step-vocab-progress');
                 if (step.hidden) showStep('step-vocab-progress');
@@ -1653,7 +1690,8 @@
                 document.getElementById('vocab-progress-label').textContent = 'Vocabulary complete.';
                 document.getElementById('step-vocab-progress').querySelector('.progress-label')
                     .classList.add('done');
-                renderVocab(evt.vocab, evt.vocabSize, evt.params);
+                renderVocab(evt.vocab, evt.vocabSize);
+                renderTraining(evt.trainTokens, evt.params);
             }
         }
 
@@ -1676,12 +1714,10 @@
             });
         }
 
-        function renderVocab(vocab, vocabSize, params) {
+        function renderVocab(vocab, vocabSize) {
             showStep('step-vocab');
-            const millions = (params / 1e6).toFixed(1);
-            document.getElementById('vocab-summary').innerHTML =
-                `${vocabSize.toLocaleString()} tokens ` +
-                `<span class="params">→ ~${millions}M parameters</span>`;
+            document.getElementById('vocab-summary').textContent =
+                `${vocabSize.toLocaleString()} tokens`;
             const grid = document.getElementById('vocab-grid');
             grid.innerHTML = '';
             const frag = document.createDocumentFragment();
@@ -1693,7 +1729,149 @@
                 frag.appendChild(chip);
             }
             grid.appendChild(frag);
+        }
+
+        // Training section: dataset size (encoded tokens) + recommended model size.
+        function renderTraining(trainTokens, params) {
+            document.getElementById('train-tokens').textContent =
+                trainTokens != null ? `${trainTokens.toLocaleString()} tokens` : '—';
+            const millions = (params / 1e6).toFixed(1);
+            document.getElementById('train-params').textContent = `~${millions}M params`;
             showStep('step-train');
+        }
+
+        // ---- Model training: a background run watched via a resumable stream ----
+        // Training runs server-side independent of this connection; we watch a
+        // reconnectable event stream, so a network blip never interrupts training.
+        let lossData = [];
+        let trainController = null;
+        let trainEventsSeen = 0;   // events consumed — reconnect resumes from here
+        let trainingActive = false;
+
+        function setTrainButton(text, handler, disabled) {
+            const btn = document.getElementById('train-btn');
+            btn.textContent = text;
+            btn.disabled = !!disabled;
+            btn.onclick = handler;
+        }
+
+        async function startTraining() {
+            document.getElementById('train-live').hidden = false;
+            document.getElementById('train-progress-label').textContent = 'Starting…';
+            lossData = [];
+            trainEventsSeen = 0;
+            trainingActive = true;
+            setTrainButton('Stop training', stopTraining, false);
+            try {
+                const res = await fetch('/api/pipeline/train', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: '{}'
+                });
+                const j = await res.json();
+                if (!res.ok || j.error) throw new Error(j.error || 'Failed to start training');
+            } catch (err) {
+                trainingActive = false;
+                showBuildError(err.message);
+                setTrainButton('Begin Training', startTraining, false);
+                return;
+            }
+            watchTraining();
+        }
+
+        // Open (or re-open) the progress stream, resuming from the last event seen.
+        // Auto-reconnects on a dropped connection while training is still active.
+        async function watchTraining() {
+            trainController = new AbortController();
+            try {
+                const response = await fetch('/api/pipeline/train/stream?from=' + trainEventsSeen, {
+                    signal: trainController.signal
+                });
+                if (!response.ok) throw new Error('stream failed');
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+                    for (const part of parts) {
+                        const line = part.trim();
+                        if (!line.startsWith('data: ')) continue;  // ignore ": ping" heartbeats
+                        trainEventsSeen++;
+                        handleTrainEvent(JSON.parse(line.slice(6)));
+                    }
+                }
+                // Stream closed cleanly. If training is still active, the run isn't
+                // finished — reconnect and resume.
+                if (trainingActive) setTimeout(watchTraining, 800);
+            } catch (err) {
+                if (err.name === 'AbortError') return;  // user stopped
+                if (trainingActive) setTimeout(watchTraining, 1200);  // blip — resume
+            }
+        }
+
+        function stopTraining() {
+            trainingActive = false;
+            setTrainButton('Stopping…', null, true);
+            if (trainController) trainController.abort();
+            fetch('/api/pipeline/train/stop', { method: 'POST' }).finally(() => {
+                const label = document.getElementById('train-progress-label');
+                label.textContent = (label.textContent || '') + ' · stopped';
+                setTrainButton('Begin Training', startTraining, false);
+            });
+        }
+
+        function handleTrainEvent(evt) {
+            if (evt.error) {
+                trainingActive = false;
+                showBuildError(evt.error, evt.detail);
+                setTrainButton('Begin Training', startTraining, false);
+                return;
+            }
+            if (evt.stage !== 'train') return;
+            if (evt.done) {
+                trainingActive = false;
+                document.getElementById('train-fill').style.width = '100%';
+                setTrainButton('Training complete', null, true);
+                return;
+            }
+            if (evt.stopped) {
+                trainingActive = false;
+                setTrainButton('Begin Training', startTraining, false);
+                return;
+            }
+            if (typeof evt.step === 'number') {
+                const pct = Math.round((evt.step / evt.totalSteps) * 100);
+                document.getElementById('train-fill').style.width = pct + '%';
+                let label = `Step ${evt.step.toLocaleString()} / ${evt.totalSteps.toLocaleString()} · loss ${evt.loss.toFixed(3)}`;
+                if (typeof evt.valLoss === 'number') label += ` · val ${evt.valLoss.toFixed(3)}`;
+                document.getElementById('train-progress-label').textContent = label;
+                lossData.push({ step: evt.step, loss: evt.loss });
+                drawLossGraph();
+            }
+        }
+
+        function drawLossGraph() {
+            const svg = document.getElementById('loss-graph');
+            const W = 600, H = 220, pad = 30;
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.setAttribute('preserveAspectRatio', 'none');
+            if (lossData.length < 2) return;
+            svg.hidden = false;
+            const steps = lossData.map(d => d.step);
+            const losses = lossData.map(d => d.loss);
+            const minStep = steps[0], maxStep = steps[steps.length - 1];
+            const maxLoss = Math.max(...losses), minLoss = Math.min(...losses);
+            const sx = s => pad + ((s - minStep) / (maxStep - minStep || 1)) * (W - 2 * pad);
+            const sy = l => (H - pad) - ((l - minLoss) / (maxLoss - minLoss || 1)) * (H - 2 * pad);
+            const pts = lossData.map(d => `${sx(d.step).toFixed(1)},${sy(d.loss).toFixed(1)}`).join(' ');
+            svg.innerHTML =
+                `<polyline class="loss-line" points="${pts}"/>` +
+                `<text x="${pad}" y="18">loss ${losses[losses.length - 1].toFixed(3)}</text>` +
+                `<text x="${W - pad}" y="${H - 10}" text-anchor="end">step ${maxStep.toLocaleString()}</text>`;
         }
 
         // Make control/whitespace tokens legible in the vocab grid.
