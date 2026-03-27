@@ -611,6 +611,69 @@
         .loss-graph .loss-line { fill: none; stroke: var(--ink); stroke-width: 1.5; }
         .loss-graph text { fill: var(--sub); font-size: 11px; font-family: -apple-system, sans-serif; }
 
+        /* phone — talk to the freshly-trained model in an iMessage-style device */
+        #step-chat { display: flex; justify-content: center; }
+        .phone {
+            width: 340px; height: 700px; flex: 0 0 auto;
+            background: #0A0A0A; border-radius: 52px; padding: 11px;
+            box-shadow: 0 30px 70px rgba(10, 10, 10, 0.28), 0 0 0 2px rgba(10, 10, 10, 0.9) inset;
+        }
+        .phone-screen {
+            position: relative; width: 100%; height: 100%;
+            background: var(--bg); border-radius: 42px; overflow: hidden;
+            display: flex; flex-direction: column;
+        }
+        .phone-island {
+            position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+            width: 104px; height: 30px; background: #0A0A0A; border-radius: 999px; z-index: 3;
+        }
+        .phone-header {
+            display: flex; flex-direction: column; align-items: center; gap: 6px;
+            padding: 52px 16px 12px; border-bottom: 1px solid var(--row-line);
+            background: rgba(255, 255, 255, 0.86); backdrop-filter: blur(12px); z-index: 2;
+        }
+        .phone-avatar {
+            width: 48px; height: 48px; border-radius: 50%;
+            background: var(--ink); color: #fff; font-weight: 600; font-size: 20px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .phone-contact { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+        .phone-messages {
+            flex: 1; display: flex; flex-direction: column; gap: 6px;
+            padding: 16px 14px; overflow-y: auto;
+        }
+        .chat-bubble {
+            max-width: 74%; padding: 8px 13px; border-radius: 18px;
+            font-size: 15px; line-height: 1.34; letter-spacing: -0.01em;
+            white-space: pre-wrap; word-break: break-word;
+        }
+        .chat-bubble.them { align-self: flex-end;   background: #0b93f6; color: #fff;      border-bottom-right-radius: 5px; }
+        .chat-bubble.me   { align-self: flex-start; background: #e9e9eb; color: #0A0A0A;   border-bottom-left-radius: 5px; }
+        .chat-typing { align-self: flex-start; display: inline-flex; gap: 4px; padding: 11px 14px; background: #e9e9eb; border-radius: 18px; border-bottom-left-radius: 5px; }
+        .chat-typing span {
+            width: 7px; height: 7px; border-radius: 50%; background: var(--sub);
+            animation: chat-bounce 1.2s infinite ease-in-out both;
+        }
+        .chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+        .chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes chat-bounce { 0%, 80%, 100% { opacity: 0.3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+        .phone-input-row {
+            display: flex; align-items: center; gap: 8px;
+            padding: 10px 12px 18px; border-top: 1px solid var(--row-line);
+        }
+        .phone-input {
+            flex: 1; padding: 9px 15px; border-radius: 999px;
+            border: 1px solid var(--panel-border); background: var(--bg); color: var(--ink);
+            font-size: 15px; outline: none;
+        }
+        .phone-input:focus { border-color: rgba(10, 10, 10, 0.4); }
+        .phone-send {
+            flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%;
+            border: none; background: #0b93f6; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .phone-send:disabled { opacity: 0.4; cursor: default; }
+
         /* error block — surfaces the actual failure detail so it's diagnosable */
         .error-head { color: var(--ink); }
         .error-detail {
@@ -718,6 +781,25 @@
                 <div class="progress-track"><div class="progress-fill" id="train-fill"></div></div>
                 <div class="progress-label" id="train-progress-label"></div>
                 <svg class="loss-graph" id="loss-graph" hidden></svg>
+            </div>
+        </div>
+
+        <div class="build-step" id="step-chat" hidden>
+            <div class="phone">
+                <div class="phone-screen">
+                    <div class="phone-island"></div>
+                    <div class="phone-header">
+                        <div class="phone-avatar" id="phone-avatar">Y</div>
+                        <div class="phone-contact" id="phone-contact">YouGPT</div>
+                    </div>
+                    <div class="phone-messages" id="chat-thread"></div>
+                    <div class="phone-input-row">
+                        <input class="phone-input" id="chat-input" type="text" placeholder="iMessage" autocomplete="off" />
+                        <button class="phone-send" id="chat-send" onclick="sendChat()" aria-label="Send">
+                            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4l0 16M12 4l-6 6M12 4l6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -1835,7 +1917,10 @@
             if (evt.done) {
                 trainingActive = false;
                 document.getElementById('train-fill').style.width = '100%';
+                document.getElementById('train-progress-label').textContent =
+                    (document.getElementById('train-progress-label').textContent || '') + ' · complete';
                 setTrainButton('Training complete', null, true);
+                revealPhone();
                 return;
             }
             if (evt.stopped) {
@@ -1873,6 +1958,124 @@
                 `<text x="${pad}" y="18">loss ${losses[losses.length - 1].toFixed(3)}</text>` +
                 `<text x="${W - pad}" y="${H - 10}" text-anchor="end">step ${maxStep.toLocaleString()}</text>`;
         }
+
+        // ===================== Talk to your model =====================
+        // When training finishes, a phone slides in at the bottom. It loads the
+        // freshly-trained checkpoint on the server, then streams an iMessage-style
+        // conversation from the existing /api/generate SSE endpoint.
+        let chatHistory = '';                 // server-format running transcript
+        const chatSessionId = 'you-build';
+        let chatBusy = false;
+
+        async function revealPhone() {
+            // Brand the phone with the user's name, then slide it in.
+            document.getElementById('phone-contact').textContent = `${userName}GPT`;
+            document.getElementById('phone-avatar').textContent = (userName[0] || 'Y').toUpperCase();
+            showStep('step-chat');
+            document.getElementById('step-chat').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            // Bring the model online. Until it's ready, keep the composer locked
+            // and show a typing indicator so the phone feels alive.
+            document.getElementById('chat-send').disabled = true;
+            showChatTyping();
+            try {
+                const res = await fetch('/api/pipeline/activate-model', { method: 'POST' });
+                const j = await res.json();
+                if (!res.ok || j.error) throw new Error(j.error || 'Could not load the model');
+            } catch (err) {
+                hideChatTyping();
+                addChatBubble('⚠️ ' + err.message, 'me');
+                return;
+            }
+            // Let the persona open the conversation in its own voice (typing indicator
+            // stays up until the first token arrives).
+            chatBusy = true;
+            await streamModel({ auto_start: true, session_id: chatSessionId, history: '' });
+            chatBusy = false;
+            document.getElementById('chat-send').disabled = false;
+            document.getElementById('chat-input').focus();
+        }
+
+        function addChatBubble(text, who) {
+            const thread = document.getElementById('chat-thread');
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble ' + who;
+            bubble.textContent = text;
+            thread.appendChild(bubble);
+            thread.scrollTop = thread.scrollHeight;
+            return bubble;
+        }
+
+        function showChatTyping() {
+            if (document.getElementById('chat-typing')) return;
+            const thread = document.getElementById('chat-thread');
+            const t = document.createElement('div');
+            t.className = 'chat-typing';
+            t.id = 'chat-typing';
+            t.innerHTML = '<span></span><span></span><span></span>';
+            thread.appendChild(t);
+            thread.scrollTop = thread.scrollHeight;
+        }
+        function hideChatTyping() {
+            const t = document.getElementById('chat-typing');
+            if (t) t.remove();
+        }
+
+        // Stream one turn from /api/generate, rendering the model's replies (the
+        // persona) on the left. Shared by the auto-start opener and each user turn.
+        async function streamModel(body) {
+            showChatTyping();
+            try {
+                const response = await fetch('/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+                    for (const part of parts) {
+                        const line = part.trim();
+                        if (!line.startsWith('data: ')) continue;
+                        const evt = JSON.parse(line.slice(6));
+                        if (evt.error) { hideChatTyping(); addChatBubble('⚠️ ' + evt.error, 'me'); continue; }
+                        if (evt.done) { chatHistory = evt.history || chatHistory; continue; }
+                        // Skip reaction/control tokens (e.g. <|Loved|>); render real replies.
+                        const r = evt.response || '';
+                        if (r.startsWith('<|') && r.endsWith('|>')) continue;
+                        if (r.trim()) { hideChatTyping(); addChatBubble(r, 'me'); }
+                    }
+                }
+            } catch (err) {
+                addChatBubble('⚠️ ' + err.message, 'me');
+            } finally {
+                hideChatTyping();
+            }
+        }
+
+        async function sendChat() {
+            if (chatBusy) return;
+            const input = document.getElementById('chat-input');
+            const message = input.value.trim();
+            if (!message) return;
+            input.value = '';
+            chatBusy = true;
+            document.getElementById('chat-send').disabled = true;
+            addChatBubble(message, 'them');   // the tester (outside party) is "Them"
+            await streamModel({ message, session_id: chatSessionId, history: chatHistory });
+            chatBusy = false;
+            document.getElementById('chat-send').disabled = false;
+            input.focus();
+        }
+
+        document.getElementById('chat-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
+        });
 
         // Make control/whitespace tokens legible in the vocab grid.
         function displayToken(token, kind) {

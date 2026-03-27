@@ -1672,6 +1672,56 @@ def pipeline_train_stop():
     return jsonify({"stopped": False})
 
 
+def _latest_yougpt_checkpoint():
+    """
+    Path to the most recent yougpt training checkpoint, or None.
+
+    Training writes to ../artisinal-lm/checkpoints/yougpt-<time>/checkpoint_step_N.
+    Pick the newest run directory, then its highest-numbered step within it.
+    """
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+    ckpt_root = os.path.join(os.path.dirname(repo_dir), "artisinal-lm", "checkpoints")
+    if not os.path.isdir(ckpt_root):
+        return None
+    run_dirs = [
+        os.path.join(ckpt_root, d)
+        for d in os.listdir(ckpt_root)
+        if d.startswith("yougpt-") and os.path.isdir(os.path.join(ckpt_root, d))
+    ]
+    if not run_dirs:
+        return None
+    latest_run = max(run_dirs, key=os.path.getmtime)
+    steps = []
+    for f in os.listdir(latest_run):
+        if f.startswith("checkpoint_step_"):
+            try:
+                steps.append((int(f.rsplit("_", 1)[1]), f))
+            except ValueError:
+                continue
+    if not steps:
+        return None
+    _, best = max(steps, key=lambda s: s[0])
+    return os.path.join(latest_run, best)
+
+
+@app.route("/api/pipeline/activate-model", methods=["POST"])
+def pipeline_activate_model():
+    """
+    Load the freshly-trained model into memory so the build view can chat with it
+    (via the existing /api/generate SSE endpoint). The server may have booted
+    model-less; this is what brings the model online for the first time.
+    """
+    global model
+    ckpt = _latest_yougpt_checkpoint()
+    if not ckpt:
+        return jsonify({"error": "No trained checkpoint found yet."}), 400
+    try:
+        model = Model(checkpoint_path=ckpt)
+    except Exception as e:  # noqa: BLE001 — surface the real reason to the UI
+        return jsonify({"error": f"Could not load the trained model: {e}"}), 500
+    return jsonify({"ready": True, "checkpoint": os.path.basename(ckpt)})
+
+
 @app.route("/<path:path>")
 def serve_static(path):
     return send_from_directory("static", path)
