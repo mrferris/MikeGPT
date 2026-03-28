@@ -78,6 +78,26 @@ body {
     padding: 20px;
 }
 
+/* Embed mode (?embed=phone): show only the phone, filling its iframe edge-to-edge.
+   The YouGPT build flow embeds this and styles the iframe itself as the device. */
+/* Pin the iframe document so the phone can't be dragged/scrolled as a whole — only the
+   messages list scrolls internally, exactly like the standalone homepage. */
+html.embed, .embed body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+.embed .mobile-tabs { display: none; }
+.embed .profile-panel { display: none; }
+/* No status/time bar in the embedded emulator — keeps the header pinned to the top. */
+.embed .status-bar { display: none; }
+.embed .page-layout { min-height: 100vh; }
+.embed .phone-panel { padding: 0; }
+.embed .phone-container {
+    width: 100%;
+    max-width: none;
+    height: 100vh;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
 /* ========== Phone Container ========== */
 
 .phone-container {
@@ -211,12 +231,14 @@ body {
     }
 }
 
+/* The tester (the person chatting) is on the right in blue; the model — the
+   persona, i.e. the <|Me|> voice it was trained on — is gray on the left. */
 .message.user {
-    justify-content: flex-start;
+    justify-content: flex-end;
 }
 
 .message.bot {
-    justify-content: flex-end;
+    justify-content: flex-start;
 }
 
 .message-bubble {
@@ -228,36 +250,36 @@ body {
 }
 
 .message.user .message-bubble {
-    background: #E5E5EA;
-    color: black;
-    border-bottom-left-radius: 4px;
-}
-
-.message.bot .message-bubble {
     background: #007AFF;
     color: white;
     border-bottom-right-radius: 4px;
+}
+
+.message.bot .message-bubble {
+    background: #E5E5EA;
+    color: black;
+    border-bottom-left-radius: 4px;
     cursor: pointer;
     transition: filter 0.15s ease;
 }
 
 .message.bot .message-bubble:hover {
-    filter: brightness(1.15);
+    filter: brightness(0.95);
 }
 
-/* Typing Bubble */
+/* Typing Bubble — the model is typing, so it sits on the left, gray. */
 .typing-indicator {
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
     margin-bottom: 8px;
     animation: slideIn 0.3s ease-out;
 }
 
 .typing-bubble {
-    background: #007AFF;
+    background: #E5E5EA;
     padding: 10px 14px;
     border-radius: 18px;
-    border-bottom-right-radius: 4px;
+    border-bottom-left-radius: 4px;
     display: flex;
     gap: 4px;
 }
@@ -265,7 +287,7 @@ body {
 .typing-dot {
     width: 8px;
     height: 8px;
-    background: rgba(255, 255, 255, 0.6);
+    background: rgba(0, 0, 0, 0.35);
     border-radius: 50%;
     animation: typingAnimation 1.4s infinite;
 }
@@ -331,8 +353,19 @@ body {
     border-radius: 50%;
 }
 
+/* Reactions land on the tester's messages, which now sit on the right, so the
+   badge hangs off the top-left corner (mirrored from the default top-right). */
 .message.user .reaction {
-    right: -8px;
+    right: auto;
+    left: -10px;
+}
+.message.user .reaction::before {
+    right: auto;
+    left: 0;
+}
+.message.user .reaction::after {
+    right: auto;
+    left: -3px;
 }
 
 .reaction[data-emoji="<|Liked|>"],

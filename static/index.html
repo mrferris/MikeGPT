@@ -7,6 +7,13 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+    <script>
+        // Phone-only embed mode (used when the YouGPT build flow iframes this page).
+        // Applied synchronously so the profile panel never flashes before it's hidden.
+        if (new URLSearchParams(location.search).get('embed') === 'phone') {
+            document.documentElement.classList.add('embed');
+        }
+    </script>
     <div class="mobile-tabs" id="mobile-tabs">
         <button class="mobile-tab" data-tab="about">About</button>
         <button class="mobile-tab active" data-tab="chat">Talk to MikeGPT</button>
@@ -87,6 +94,21 @@
         </div>
     </div>
 
+    <script>
+        // Name-branding: this whole page is {Name}GPT, driven by the onboarded name
+        // (config.app_name). Falls back to "MikeGPT" if config is unavailable.
+        window.APP_NAME = 'MikeGPT';
+        fetch('/api/config').then(r => r.json()).then(cfg => {
+            const name = cfg.app_name || (cfg.name ? cfg.name + 'GPT' : 'MikeGPT');
+            window.APP_NAME = name;
+            document.title = name;
+            const set = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+            set('.profile-name', name);
+            set('#header-title', name);
+            const tab = document.querySelector('.mobile-tab[data-tab="chat"]');
+            if (tab) tab.textContent = 'Talk to ' + name;
+        }).catch(() => {});
+    </script>
     <script src="app.js"></script>
 </body>
 </html>

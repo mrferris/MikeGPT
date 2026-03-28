@@ -120,7 +120,8 @@
             width: 22px; height: 22px;
             border-radius: 50%;
             border: 2px solid var(--row-line);
-            border-top-color: var(--ink);
+            border-top-color: var(--sub);
+            opacity: 0.55;
             animation: spin 0.7s linear infinite;
         }
         @keyframes spin { to { transform: rotate(360deg); } }
@@ -133,7 +134,7 @@
             display: flex;
             align-items: center;
             gap: 12px;
-            border-bottom: 1.5px solid var(--rule);
+            border-bottom: 2.5px solid var(--rule);
             padding-bottom: 10px;
             transition: border-color 0.25s ease;
         }
@@ -228,7 +229,7 @@
             padding-top: 40px;
             opacity: 0;
             transform: translateY(18px);
-            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1);
+            transition: opacity 0.9s ease, transform 0.9s cubic-bezier(0.16, 0.8, 0.3, 1);
         }
         .screen.launched .dashboard { display: flex; }
         .dashboard.in { opacity: 1; transform: translateY(0); }
@@ -431,24 +432,44 @@
         .conversation-start-marker { background: rgba(10, 10, 10, 0.02); border-color: var(--panel-border); border-left: 3px solid var(--ink); }
         .conversation-start-marker .special-token { color: var(--ink); background: rgba(10, 10, 10, 0.06); border-color: rgba(10, 10, 10, 0.3); }
 
-        /* generate button — sits below the whole dashboard, centered */
+        /* generate button — sits below the whole dashboard, centered.
+           It has room below it (large top margin) so its heartbeat can radiate. */
         .generate-btn {
             display: none;
+            position: relative;
             align-self: center;
-            margin: 24px 0 8px;
-            background: var(--ink);
-            color: #fff;
-            border: none;
-            padding: 14px 30px;
+            margin: 44px 0 24px;
+            /* Inverted: light inner, gray border, dark text. */
+            background: var(--bg);
+            color: var(--ink);
+            border: 1.5px solid #C9C3B8;
+            padding: 15px 35px;
             border-radius: 999px;
-            font-size: 15px;
+            font-size: 17px;
             font-weight: 600;
             letter-spacing: -0.01em;
             cursor: pointer;
             transition: transform 0.2s, box-shadow 0.2s;
-            box-shadow: 0 8px 24px rgba(10, 10, 10, 0.18);
+            box-shadow: 0 6px 18px rgba(10, 10, 10, 0.10);
+        }
+        /* A gray wave that pulses outward from the button every 1.5s — a heartbeat,
+           behind the button so its own drop-shadow stays on top. */
+        .generate-btn::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 999px;
+            z-index: -1;
+            animation: heartbeat 1.5s ease-out infinite;
+        }
+        @keyframes heartbeat {
+            0%       { box-shadow: 0 0 0 0 rgba(10, 10, 10, 0.28); }
+            70%, 100% { box-shadow: 0 0 0 26px rgba(10, 10, 10, 0); }
         }
         .screen.data-ready .generate-btn { display: inline-flex; }
+        /* …but a generate-btn with the hidden attr (e.g. the train/stop button before it's
+           needed) must stay hidden — the class rule above would otherwise reveal it. */
+        .generate-btn[hidden] { display: none !important; }
         .generate-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(10, 10, 10, 0.24); }
         .generate-btn:active { transform: translateY(0); }
 
@@ -457,35 +478,73 @@
         .generate-btn.as-title {
             background: transparent;
             color: var(--ink);
+            border-color: transparent;
             box-shadow: none;
-            font-size: 34px;
+            font-size: 32px;
             font-weight: 600;
-            letter-spacing: -0.03em;
+            letter-spacing: -0.025em;
             padding: 6px 0;
             margin: 12px 0 30px;
             cursor: default;
-            transition: background 0.55s ease, color 0.55s ease, box-shadow 0.55s ease;
+            transition: background 0.55s ease, color 0.55s ease, border-color 0.55s ease, box-shadow 0.55s ease;
         }
         .generate-btn.as-title:hover { transform: translate(0, 0); box-shadow: none; }
+        .generate-btn.as-title::before { content: none; animation: none; }  /* no heartbeat once it's a title */
 
         /* ---------- Build view (data + vocab generation) ---------- */
-        .screen.building .stage { display: none; }       /* the {Name}GPT wordmark gives way to the button-title */
-        .screen.building .dashboard { display: none; }   /* collapses; button FLIPs up to become the title */
+        /* Clicking Create fades the whole hero out (.leaving), then it's removed (.building)
+           and the build view fades in from the top. No scrolling maneuver. */
+        .screen.leaving .stage,
+        .screen.leaving .dashboard,
+        .screen.leaving .generate-btn {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.4s ease;
+        }
+        /* During build the screen is exactly the viewport; .build fills it and scrolls
+           internally, so the document (body) never scrolls at all. */
+        .screen.building { height: 100vh; min-height: 0; padding: 0; overflow: hidden; }
+        .screen.building .stage { display: none; }
+        .screen.building .dashboard { display: none; }
+        .screen.building .generate-btn { display: none; }
 
+        /* .build is its OWN scroll container (a fixed 100vh viewport holding the two
+           100vh pages). The document itself never scrolls, so the browser can't restore a
+           scroll that clips the vocab title, and you can't scroll past the training page. */
         .build {
             display: none;
             flex-direction: column;
             width: 100%;
-            max-width: 1180px;
             min-width: 0;
-            margin: 0 auto;
-            gap: 40px;
+            height: 100vh;
+            overflow-y: auto;
+            overflow-x: hidden;
             opacity: 0;
-            transform: translateY(18px);
-            transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1);
+            transition: opacity 0.6s ease;
         }
         .screen.building .build { display: flex; }
-        .build.in { opacity: 1; transform: translateY(0); }
+        .build.in { opacity: 1; }
+
+        /* Two full-height "pages" — vocab, then training — you glide between them. */
+        .build-page {
+            height: 100vh;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 1360px;
+            margin: 0 auto;
+            padding: 30px 0 24px;
+            gap: 22px;
+        }
+        .build-page[hidden] { display: none; }
+        /* Both pages are a DEFINITE height so their flex:1 children (the token bank / the
+           phone) cap at the viewport instead of overflowing the page. */
+        #page-vocab, #page-train { height: 100vh; min-height: 0; overflow: hidden; }
+        /* The token bank fills the rest of the vocab page, anchoring it to the bottom. */
+        #page-vocab #step-vocab { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; width: 100%; min-height: 0; }
+        #page-vocab #step-vocab .vocab-grid { flex: 1 1 auto; min-height: 0; max-height: none; }
 
         .build-privacy {
             text-align: center;
@@ -499,6 +558,7 @@
             opacity: 0;
             transform: translateY(10px);
             transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.16, 0.8, 0.3, 1);
+            text-align: center;   /* build view reads as a centered column */
         }
         .build-step[hidden] { display: none; }
         .build-step.in { opacity: 1; transform: translateY(0); }
@@ -510,11 +570,40 @@
             color: var(--ink);
             margin-bottom: 14px;
         }
+        /* Second top-level header ("Training {Name}GPT"); the first is the morphed button
+           (.generate-btn.as-title) — keep their sizes matched. */
+        .build-h1 {
+            font-size: 32px;
+            font-weight: 600;
+            letter-spacing: -0.025em;
+            color: var(--ink);
+        }
+        /* Subheaders under a build-h1 ("Your emojis", the token-count line). */
+        .step-subhead {
+            font-size: 16px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: var(--ink);
+            margin-bottom: 14px;
+        }
         .step-sub { color: var(--sub); font-weight: 400; font-size: 13px; margin-left: 8px; }
+
+        /* Small spinner for the encoding step; swapped for a check when done. */
+        .encoding-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 0; }
+        .spinner-sm {
+            width: 15px; height: 15px; border-radius: 50%;
+            border: 2px solid var(--row-line);
+            border-top-color: var(--ink);
+            animation: spin 0.7s linear infinite;
+            display: inline-block; flex-shrink: 0;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .enc-check { color: var(--ink); font-weight: 700; }
 
         .step-status {
             display: flex;
             align-items: center;
+            justify-content: center;
             gap: 10px;
             color: var(--sub);
             font-size: 14px;
@@ -528,20 +617,25 @@
         .step-status.done .status-dot { background: var(--ink); animation: none; }
         @keyframes pulse { 0%,100% { opacity: 0.35; } 50% { opacity: 1; } }
 
-        /* emoji grid */
-        .emoji-grid { display: flex; flex-wrap: wrap; gap: 18px 22px; }
+        /* emoji grid — two explicit rows: shorter row on top, fuller row on the bottom. */
+        .emoji-grid { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+        .emoji-row { display: flex; flex-wrap: nowrap; justify-content: center; gap: 14px 20px; }
         .emoji-cell {
             display: flex; flex-direction: column; align-items: center; gap: 5px;
             opacity: 0; transform: translateY(6px) scale(0.9);
-            animation: emojiIn 0.4s cubic-bezier(0.16, 0.8, 0.3, 1) forwards;
+            animation: emojiIn 0.5s cubic-bezier(0.16, 0.8, 0.3, 1) forwards;
         }
         @keyframes emojiIn { to { opacity: 1; transform: translateY(0) scale(1); } }
-        .emoji-glyph { font-size: 32px; line-height: 1; }
+        .emoji-glyph { font-size: 30px; line-height: 1; }
         .emoji-count { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
 
-        /* progress bar */
+        /* progress bar — explicit width (the centered page would otherwise shrink a
+           width:100% bar down to its label). ~500px on the vocab page. */
         .progress-track {
             height: 7px;
+            width: 500px;
+            max-width: 92vw;
+            margin: 0 auto;
             background: var(--row-line);
             border-radius: 999px;
             overflow: hidden;
@@ -551,7 +645,7 @@
             width: 0%;
             background: var(--ink);
             border-radius: 999px;
-            transition: width 0.3s ease;
+            transition: width 0.18s linear;
         }
         .progress-label {
             margin-top: 10px;
@@ -560,23 +654,29 @@
             font-variant-numeric: tabular-nums;
         }
 
-        /* vocab reveal */
+        /* vocab reveal — the summary line is a subheader under the vocab H1 */
         .vocab-summary {
-            font-size: 24px;
+            font-size: 16px;
             font-weight: 600;
-            letter-spacing: -0.02em;
+            letter-spacing: -0.01em;
             margin-bottom: 16px;
         }
         .vocab-summary .params { color: var(--sub); }
+        /* vocab box — the base of the pyramid: widest + tall, reaching toward the bottom */
         .vocab-grid {
             display: flex;
             flex-wrap: wrap;
+            justify-content: center;
             gap: 6px;
-            max-height: 360px;
+            width: 100%;
+            max-width: 1320px;
+            margin: 0 auto;
+            max-height: 46vh;
             overflow: auto;
-            padding: 16px;
+            padding: 18px;
             border: 1px solid var(--panel-border);
             border-radius: 16px;
+            text-align: left;
         }
         .vocab-chip {
             font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
@@ -588,91 +688,103 @@
             color: var(--ink);
             white-space: pre;
         }
+        @keyframes chipIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+        .vocab-chip.streamed { animation: chipIn 0.25s ease both; }
         .vocab-chip.special { background: rgba(10, 10, 10, 0.06); border-color: rgba(10, 10, 10, 0.28); font-weight: 600; }
         .vocab-chip.emoji   { background: rgba(10, 10, 10, 0.02); font-size: 15px; }
         .vocab-chip.byte    { color: var(--sub); }
         .vocab-chip.merge   { background: var(--bg); }
 
-        /* training section */
-        .train-facts { display: flex; flex-direction: column; gap: 0; margin-bottom: 22px; max-width: 460px; }
+        /* training section — pyramid: narrow facts+advanced line, wider progress bar,
+           widest loss box, then reserved space below for per-checkpoint phones. */
+        .train-topline { display: flex; gap: 22px; align-items: center; justify-content: center; width: 100%; max-width: 640px; margin: 0 auto; text-align: left; }
+        .train-facts { flex: 1 1 0; display: flex; flex-direction: column; gap: 0; margin: 0; text-align: left; }
         .train-fact {
             display: flex; justify-content: space-between; align-items: baseline;
-            padding: 12px 0; border-bottom: 1px solid var(--row-line);
+            padding: 9px 0; border-bottom: 1px solid var(--row-line);
         }
-        .train-fact-label { color: var(--sub); font-size: 14px; }
-        .train-fact-value { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-        .train-btn { display: inline-flex; align-self: flex-start; margin: 4px 0 0; }
-        .train-live { margin-top: 26px; }
-        .loss-graph {
-            display: block; width: 100%; height: 220px; margin-top: 16px;
-            border: 1px solid var(--panel-border); border-radius: 12px; background: var(--bg);
+        .train-fact-label { color: var(--sub); font-size: 13.5px; }
+        .train-fact-value { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+        .train-btn { display: inline-flex; align-self: center; margin: 16px 0 0; }
+        .train-error { max-width: 560px; margin: 18px auto 0; text-align: left; }
+        .train-error-head { color: #b3261e; font-weight: 600; font-size: 14px; text-align: center; }
+        .train-error-detail {
+            margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+            border: 1px solid rgba(179, 38, 30, 0.3); background: rgba(179, 38, 30, 0.05);
+            font-family: 'SF Mono', 'Monaco', 'Consolas', monospace; font-size: 11.5px;
+            line-height: 1.5; color: var(--sub); white-space: pre-wrap; word-break: break-word;
+            max-height: 180px; overflow: auto;
         }
-        .loss-graph[hidden] { display: none; }
-        .loss-graph .loss-line { fill: none; stroke: var(--ink); stroke-width: 1.5; }
-        .loss-graph text { fill: var(--sub); font-size: 11px; font-family: -apple-system, sans-serif; }
 
-        /* phone — talk to the freshly-trained model in an iMessage-style device */
+        /* progress bar + loss curve share the same x (time) axis; the loss box is a bit
+           wider than the bar (its padded inner plot area lines up under the bar). */
+        .train-plot { width: 100%; display: flex; flex-direction: column; align-items: center; margin-top: 22px; }
+        /* progress bar 1040; loss box is wider (1120) but its padded inner plot area is also
+           1040, so the curve stays lined up under the bar. */
+        .progress-track.train-progress { width: 1040px; max-width: 94vw; }
+        .loss-box {
+            position: relative;
+            width: 1120px; max-width: 96vw;
+            margin: 16px auto 0;
+            padding: 16px 40px;
+            border: 1px solid var(--panel-border);
+            border-radius: 14px;
+            background: var(--bg);
+        }
+        .loss-graph { display: block; width: 100%; height: 110px; }
+        .loss-line { fill: none; stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        .loss-axis { stroke: var(--row-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+        .loss-cur { position: absolute; top: 12px; right: 40px; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+        .loss-yaxis { position: absolute; left: 12px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+        .loss-ymax { top: 14px; }
+        .loss-ymin { bottom: 14px; }
+
+        /* Reserved band (per-checkpoint iPhone emulators, built later): takes whatever
+           height is left on the page; the phone inside shrinks to fit — the page never
+           overflows. */
+        .train-emulators { width: 100%; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 14px; }
+        .train-emulators #step-chat { height: 100%; width: 100%; display: flex; align-items: center; justify-content: center; }
+
+        /* Advanced training params (collapsible) */
+        .adv { flex: 1 1 0; max-width: none; margin: 0; text-align: left; border: 1px solid var(--panel-border); border-radius: 14px; padding: 0 16px; }
+        .adv summary { cursor: pointer; padding: 14px 0; font-weight: 600; font-size: 14px; list-style: none; text-align: center; color: var(--sub); }
+        .adv summary::-webkit-details-marker { display: none; }
+        .adv[open] summary { border-bottom: 1px solid var(--row-line); color: var(--ink); }
+        .adv-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 11px 18px; padding: 16px 0; }
+        .adv-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sub); }
+        .adv-field input, .adv-field select {
+            font-size: 14px; padding: 7px 10px; border-radius: 8px;
+            border: 1px solid var(--panel-border); background: var(--bg); color: var(--ink);
+            font-variant-numeric: tabular-nums; outline: none;
+        }
+        .adv-field input:focus, .adv-field select:focus { border-color: rgba(10, 10, 10, 0.4); }
+        .adv-note { font-size: 12px; color: var(--sub); padding: 0 0 14px; line-height: 1.5; }
+
+        /* phone — the real homepage chat (checkpoint manager, click-to-MikeRL, all of
+           it) embedded in a device frame via <iframe src="/?embed=phone">. */
         #step-chat { display: flex; justify-content: center; }
         .phone {
-            width: 340px; height: 700px; flex: 0 0 auto;
+            box-sizing: border-box;
+            /* Fills the leftover height of the training page (the band), capped at 740px,
+               width following the aspect ratio — so the whole device fits with no overflow. */
+            height: 100%;
+            max-height: 740px;
+            aspect-ratio: 360 / 740;
+            width: auto;
+            flex: 0 0 auto;
             background: #0A0A0A; border-radius: 52px; padding: 11px;
             box-shadow: 0 30px 70px rgba(10, 10, 10, 0.28), 0 0 0 2px rgba(10, 10, 10, 0.9) inset;
         }
-        .phone-screen {
-            position: relative; width: 100%; height: 100%;
-            background: var(--bg); border-radius: 42px; overflow: hidden;
-            display: flex; flex-direction: column;
+        /* Wrapper clips the iframe's square content corners to the screen radius —
+           browsers don't reliably clip an iframe's own content to its border-radius,
+           but overflow:hidden on a normal element always does. */
+        .phone-screen-clip {
+            width: 100%; height: 100%; border-radius: 42px;
+            overflow: hidden; background: var(--bg);
         }
-        .phone-island {
-            position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-            width: 104px; height: 30px; background: #0A0A0A; border-radius: 999px; z-index: 3;
+        .phone-frame {
+            width: 100%; height: 100%; display: block; border: none; background: var(--bg);
         }
-        .phone-header {
-            display: flex; flex-direction: column; align-items: center; gap: 6px;
-            padding: 52px 16px 12px; border-bottom: 1px solid var(--row-line);
-            background: rgba(255, 255, 255, 0.86); backdrop-filter: blur(12px); z-index: 2;
-        }
-        .phone-avatar {
-            width: 48px; height: 48px; border-radius: 50%;
-            background: var(--ink); color: #fff; font-weight: 600; font-size: 20px;
-            display: flex; align-items: center; justify-content: center;
-        }
-        .phone-contact { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
-        .phone-messages {
-            flex: 1; display: flex; flex-direction: column; gap: 6px;
-            padding: 16px 14px; overflow-y: auto;
-        }
-        .chat-bubble {
-            max-width: 74%; padding: 8px 13px; border-radius: 18px;
-            font-size: 15px; line-height: 1.34; letter-spacing: -0.01em;
-            white-space: pre-wrap; word-break: break-word;
-        }
-        .chat-bubble.them { align-self: flex-end;   background: #0b93f6; color: #fff;      border-bottom-right-radius: 5px; }
-        .chat-bubble.me   { align-self: flex-start; background: #e9e9eb; color: #0A0A0A;   border-bottom-left-radius: 5px; }
-        .chat-typing { align-self: flex-start; display: inline-flex; gap: 4px; padding: 11px 14px; background: #e9e9eb; border-radius: 18px; border-bottom-left-radius: 5px; }
-        .chat-typing span {
-            width: 7px; height: 7px; border-radius: 50%; background: var(--sub);
-            animation: chat-bounce 1.2s infinite ease-in-out both;
-        }
-        .chat-typing span:nth-child(2) { animation-delay: 0.15s; }
-        .chat-typing span:nth-child(3) { animation-delay: 0.3s; }
-        @keyframes chat-bounce { 0%, 80%, 100% { opacity: 0.3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
-        .phone-input-row {
-            display: flex; align-items: center; gap: 8px;
-            padding: 10px 12px 18px; border-top: 1px solid var(--row-line);
-        }
-        .phone-input {
-            flex: 1; padding: 9px 15px; border-radius: 999px;
-            border: 1px solid var(--panel-border); background: var(--bg); color: var(--ink);
-            font-size: 15px; outline: none;
-        }
-        .phone-input:focus { border-color: rgba(10, 10, 10, 0.4); }
-        .phone-send {
-            flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%;
-            border: none; background: #0b93f6; cursor: pointer;
-            display: flex; align-items: center; justify-content: center;
-        }
-        .phone-send:disabled { opacity: 0.4; cursor: default; }
 
         /* error block — surfaces the actual failure detail so it's diagnosable */
         .error-head { color: var(--ink); }
@@ -686,6 +798,7 @@
             font-size: 12px;
             line-height: 1.5;
             color: var(--sub);
+            text-align: left;
             white-space: pre-wrap;
             word-break: break-word;
             overflow-x: auto;
@@ -741,67 +854,88 @@
     <button class="generate-btn" id="generate-btn" onclick="startBuild()">Create ThemGPT</button>
 
     <section class="build" id="build">
-        <div class="build-privacy">Everything runs on your Mac — your messages never leave this machine.</div>
 
-        <div class="build-step" id="step-data" hidden>
-            <div class="step-head">Generating the training data</div>
-            <div class="step-status" id="data-status"><span class="status-dot"></span><span id="data-status-text">That's a lotta emojis...</span></div>
-        </div>
+        <!-- ============ PAGE 1 · Building vocab ============ -->
+        <section class="build-page" id="page-vocab">
+            <div class="build-step build-h1" id="vocab-h1" hidden></div>
+            <div class="build-privacy">Everything runs on your Mac — your messages never leave this machine.</div>
 
-        <div class="build-step" id="step-emojis" hidden>
-            <div class="step-head">Your emojis <span class="step-sub" id="emoji-sub"></span></div>
-            <div class="emoji-grid" id="emoji-grid"></div>
-        </div>
-
-        <div class="build-step" id="step-vocab-progress" hidden>
-            <div class="step-head">Building your vocabulary</div>
-            <div class="progress-track"><div class="progress-fill" id="vocab-fill"></div></div>
-            <div class="progress-label" id="vocab-progress-label">Learning how you write…</div>
-        </div>
-
-        <div class="build-step" id="step-vocab" hidden>
-            <div class="vocab-summary" id="vocab-summary"></div>
-            <div class="vocab-grid" id="vocab-grid"></div>
-        </div>
-
-        <div class="build-step" id="step-train" hidden>
-            <div class="step-head">Training</div>
-            <div class="train-facts">
-                <div class="train-fact">
-                    <span class="train-fact-label">Training dataset size</span>
-                    <span class="train-fact-value" id="train-tokens">—</span>
-                </div>
-                <div class="train-fact">
-                    <span class="train-fact-label">Recommended model size</span>
-                    <span class="train-fact-value" id="train-params">—</span>
-                </div>
+            <div class="build-step" id="step-vocab-progress" hidden>
+                <div class="progress-track"><div class="progress-fill" id="vocab-fill"></div></div>
+                <div class="progress-label" id="vocab-progress-label">Finding the You…</div>
             </div>
-            <button class="generate-btn train-btn" id="train-btn" onclick="startTraining()">Begin Training</button>
-            <div class="train-live" id="train-live" hidden>
-                <div class="progress-track"><div class="progress-fill" id="train-fill"></div></div>
+
+            <div class="build-step" id="step-emojis" hidden>
+                <div class="step-subhead">Your emojis <span class="step-sub" id="emoji-sub"></span></div>
+                <div class="emoji-grid" id="emoji-grid"></div>
+            </div>
+
+            <div class="build-step" id="step-vocab" hidden>
+                <div class="step-subhead vocab-summary" id="vocab-summary"></div>
+                <div class="vocab-grid" id="vocab-grid"></div>
+            </div>
+        </section>
+
+        <!-- ============ PAGE 2 · Training (revealed when vocab completes) ============ -->
+        <section class="build-page" id="page-train" hidden>
+            <div class="build-step build-h1" id="train-h1" hidden></div>
+
+            <!-- facts + advanced on one narrow line (apex of the training pyramid) -->
+            <div class="build-step train-topline" id="step-train" hidden>
+                <div class="train-facts">
+                    <div class="train-fact">
+                        <span class="train-fact-label">Training data size</span>
+                        <span class="train-fact-value" id="train-tokens">—</span>
+                    </div>
+                    <div class="train-fact">
+                        <span class="train-fact-label">Model size</span>
+                        <span class="train-fact-value" id="train-params">—</span>
+                    </div>
+                </div>
+                <details class="adv" id="adv">
+                    <summary>Advanced settings</summary>
+                    <div class="adv-grid">
+                        <label class="adv-field"><span>Training steps</span><input id="adv-training_steps" type="number" value="1600" disabled></label>
+                        <label class="adv-field"><span>Batch size</span><input id="adv-batch_size" type="number" value="32" disabled></label>
+                        <label class="adv-field"><span>Learning rate</span><input id="adv-learning_rate" type="number" step="any" value="0.0003" disabled></label>
+                        <label class="adv-field"><span>Min learning rate</span><input id="adv-min_learning_rate" type="number" step="any" value="0.00003" disabled></label>
+                        <label class="adv-field"><span>Warmup steps</span><input id="adv-warmup_steps" type="number" value="100" disabled></label>
+                        <label class="adv-field"><span>Weight decay</span><input id="adv-weight_decay" type="number" step="any" value="0.01" disabled></label>
+                        <label class="adv-field"><span>Data loader</span><select id="adv-loader" disabled><option value="plain">plain (random windows)</option><option value="conversation">conversation</option></select></label>
+                    </div>
+                </details>
+            </div>
+
+            <div class="train-error" id="train-error" hidden>
+                <div class="train-error-head" id="train-error-head"></div>
+                <pre class="train-error-detail" id="train-error-detail" hidden></pre>
+            </div>
+            <button class="generate-btn train-btn" id="train-btn" hidden></button>
+
+            <!-- progress bar + loss curve, sharing the same x (time) axis -->
+            <div class="train-plot" id="train-live" hidden>
+                <div class="progress-track train-progress"><div class="progress-fill" id="train-fill"></div></div>
                 <div class="progress-label" id="train-progress-label"></div>
-                <svg class="loss-graph" id="loss-graph" hidden></svg>
+                <div class="loss-box">
+                    <span class="loss-cur" id="loss-cur"></span>
+                    <span class="loss-yaxis loss-ymax" id="loss-ymax"></span>
+                    <span class="loss-yaxis loss-ymin" id="loss-ymin"></span>
+                    <svg class="loss-graph" id="loss-graph"></svg>
+                </div>
             </div>
-        </div>
 
-        <div class="build-step" id="step-chat" hidden>
-            <div class="phone">
-                <div class="phone-screen">
-                    <div class="phone-island"></div>
-                    <div class="phone-header">
-                        <div class="phone-avatar" id="phone-avatar">Y</div>
-                        <div class="phone-contact" id="phone-contact">YouGPT</div>
-                    </div>
-                    <div class="phone-messages" id="chat-thread"></div>
-                    <div class="phone-input-row">
-                        <input class="phone-input" id="chat-input" type="text" placeholder="iMessage" autocomplete="off" />
-                        <button class="phone-send" id="chat-send" onclick="sendChat()" aria-label="Send">
-                            <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 4l0 16M12 4l-6 6M12 4l6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        </button>
+            <!-- reserved band (≥45%): iPhone emulators per checkpoint (built later).
+                 Always present so it holds the space; the phone inside reveals on completion. -->
+            <div class="train-emulators">
+                <div class="build-step" id="step-chat" hidden>
+                    <div class="phone">
+                        <div class="phone-screen-clip">
+                            <iframe class="phone-frame" id="phone-frame" title="Chat with your model"></iframe>
+                        </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </section>
 
         <div class="build-step" id="step-error" hidden>
             <div class="step-head error-head" id="error-head"></div>
@@ -812,6 +946,11 @@
   </div>
 
     <script>
+        // Don't let the browser restore a prior scroll position on reload — the build view
+        // is a tall multi-page column, and a restored scroll makes the vocab title load
+        // clipped at the top.
+        if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
         // ===================== Onboarding =====================
         const screen = document.getElementById('screen');
         const stage = document.getElementById('stage');
@@ -888,7 +1027,8 @@
             if (e.key === 'Enter') { e.preventDefault(); submit(); }
         });
 
-        // ---- Launch: raise the wordmark to a title (FLIP), THEN fade the dashboard up ----
+        // ---- Launch: raise the wordmark to a title (FLIP) and fade the dashboard up
+        //      AT THE SAME TIME, same duration + easing, so they move as one unit. ----
         function launch() {
             const wm = document.querySelector('.wordmark');
             const first = wm.getBoundingClientRect().top;
@@ -897,26 +1037,57 @@
             wm.style.transition = 'none';
             wm.style.transform = `translateY(${first - last}px)`;
             // Data is already loaded — render into the (now laid-out but invisible)
-            // dashboard so it fades up fully populated.
+            // dashboard so it rises up fully populated.
             renderDashboard(dashboardData);
+
+            // Make the dashboard genuinely slide UP FROM THE BOTTOM OF THE SCREEN:
+            // measure its resting top, then start it offset all the way down at the
+            // viewport's bottom edge. Clip the screen so that big downward offset
+            // doesn't flash a scrollbar while it travels up.
+            const dashTop = dashboard.getBoundingClientRect().top;
+            const travel = Math.max(120, window.innerHeight - dashTop);
+            // A gentler curve (lower initial velocity than the snappy 0.16,0.8,0.3,1) so the
+            // short-travel wordmark doesn't shoot up faster than the long-gliding dashboard —
+            // shared duration + easing makes the two read as one coordinated rise.
+            const EASE = 'cubic-bezier(0.33, 0, 0.2, 1)';
+            const RISE = '1s';
+            dashboard.classList.add('in');
+            dashboard.style.transition = 'none';
+            dashboard.style.transform = `translateY(${travel}px)`;
+            dashboard.style.opacity = '0';
+            screen.style.overflow = 'hidden';
+
+            // Two frames: the FIRST paints the initial states (wordmark down at its old
+            // spot, dashboard down at the screen bottom). Only THEN start both — else the
+            // browser coalesces the changes and skips the animation. Kicking both off in
+            // the same frame makes the dashboard rise up as it pushes the title up.
             requestAnimationFrame(() => {
-                wm.style.transition = 'transform 0.9s cubic-bezier(0.16, 0.8, 0.3, 1)';
-                wm.style.transform = 'translateY(0)';
+                requestAnimationFrame(() => {
+                    wm.style.transition = `transform ${RISE} ${EASE}`;
+                    wm.style.transform = 'translateY(0)';
+                    dashboard.style.transition = `transform ${RISE} ${EASE}, opacity 0.7s ease`;
+                    dashboard.style.transform = 'translateY(0)';
+                    dashboard.style.opacity = '1';
+                });
             });
-            // Only fade the dashboard up once the title has finished rising (no catch-up).
-            let revealed = false;
-            const reveal = () => {
-                if (revealed) return;
-                revealed = true;
-                dashboard.classList.add('in');
-                // Once the fade-up transition ends, layout is final — re-measure and
-                // rebuild the chart if it was first sized mid-animation.
-                dashboard.addEventListener('transitionend', healChartWidth);
+
+            // When the rise finishes, drop the clip + inline styles and heal the chart.
+            // Guard so it runs once (transitionend fires per-property; we want transform).
+            let settled = false;
+            const settle = () => {
+                if (settled) return;
+                settled = true;
+                screen.style.overflow = '';
+                dashboard.style.transition = '';
+                dashboard.style.transform = '';
+                dashboard.style.opacity = '';
+                healChartWidth();
             };
-            wm.addEventListener('transitionend', reveal, { once: true });
-            setTimeout(reveal, 1150); // fallback if transitionend doesn't fire
-            // Deterministic heal passes after layout has settled (belt-and-suspenders,
-            // in case transitionend / ResizeObserver don't fire).
+            dashboard.addEventListener('transitionend', (e) => {
+                if (e.target === dashboard && e.propertyName === 'transform') settle();
+            });
+            setTimeout(settle, 1200);   // fallback if transitionend doesn't fire
+            // Deterministic heal passes after layout has settled (belt-and-suspenders).
             setTimeout(healChartWidth, 1400);
             setTimeout(healChartWidth, 2600);
         }
@@ -1670,37 +1841,33 @@
             return el;
         }
 
-        // The CTA morphs into the build view's heading (FLIP up), the dashboard
-        // collapses away, and the build view fades in beneath the title.
+        // Fade the whole hero out, then swap to the build view and fade its top in.
         function startBuild() {
             if (building) return;
             building = true;
 
-            const btn = document.getElementById('generate-btn');
-            const build = document.getElementById('build');
-            btn.disabled = true;
-            btn.textContent = `Creating ${userName}GPT`;
+            document.getElementById('generate-btn').disabled = true;
+            screen.classList.add('leaving');
 
-            // FLIP: capture the button's current position, switch to title styling +
-            // building layout (which hides the wordmark + dashboard so the button becomes
-            // the top-most title), then animate from old→new.
-            const first = btn.getBoundingClientRect().top;
-            btn.classList.add('as-title');
-            screen.classList.add('building');
-            const last = btn.getBoundingClientRect().top;
-            btn.style.transition = 'none';
-            btn.style.transform = `translateY(${first - last}px)`;
-            requestAnimationFrame(() => {
-                btn.style.transition = 'transform 0.8s cubic-bezier(0.16, 0.8, 0.3, 1), background 0.55s ease, color 0.55s ease';
-                btn.style.transform = 'translateY(0)';
-            });
-            requestAnimationFrame(() => build.classList.add('in'));
-
-            runPipeline();
+            setTimeout(() => {
+                screen.classList.remove('leaving');
+                screen.classList.add('building');   // hero removed, .build shown (display:flex, opacity 0)
+                const build = document.getElementById('build');
+                build.scrollTop = 0;                 // start on the vocab page, at its top
+                // Two frames: paint the initial (invisible) state first, else the browser
+                // coalesces the display+opacity change and the fade-in is skipped.
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    build.classList.add('in');
+                    build.scrollTop = 0;
+                }));
+                runPipeline();
+            }, 420);   // matches the 0.4s hero fade-out
         }
 
         async function runPipeline() {
-            showStep('step-data');
+            document.getElementById('vocab-h1').textContent = `Building ${userName}GPT's vocab`;
+            showStep('vocab-h1');
+            showStep('step-vocab-progress');
             try {
                 const response = await fetch('/api/pipeline/build-vocab', {
                     method: 'POST',
@@ -1748,16 +1915,20 @@
                 showBuildError(evt.error, evt.detail);
                 return;
             }
-            if (evt.stage === 'dataset') {
-                const s = document.getElementById('data-status');
-                s.classList.add('done');
-                document.getElementById('data-status-text').textContent =
-                    `Read ${evt.chars.toLocaleString()} characters of conversation.`;
-            } else if (evt.stage === 'emojis') {
+            // (the 'dataset' stage still fires as the file is written, but it has no
+            //  visible step now — the vocab H1 + progress bar is the first thing shown.)
+            if (evt.stage === 'emojis') {
                 renderEmojis(evt.emojis, evt.total);
+            } else if (evt.stage === 'vocab' && evt.status === 'base') {
+                startVocabStream(evt.base, evt.vocabSize);
+            } else if (evt.stage === 'vocab' && typeof evt.token === 'string') {
+                appendVocabToken(evt.id, evt.token);
             } else if (evt.stage === 'vocab' && evt.status === 'encoding') {
+                // Vocab is done; the subprocess is now encoding the dataset into it (no
+                // separate label — the vocab box stays as the bottom of this page).
                 document.getElementById('vocab-fill').style.width = '100%';
-                document.getElementById('vocab-progress-label').textContent = 'Encoding your messages…';
+                document.getElementById('vocab-progress-label').textContent = 'Vocabulary complete.';
+                document.getElementById('vocab-progress-label').classList.add('done');
             } else if (evt.stage === 'vocab' && evt.status === 'training') {
                 const step = document.getElementById('step-vocab-progress');
                 if (step.hidden) showStep('step-vocab-progress');
@@ -1765,41 +1936,109 @@
                     const pct = Math.min(100, Math.round((evt.merges / evt.maxMerges) * 100));
                     document.getElementById('vocab-fill').style.width = pct + '%';
                     document.getElementById('vocab-progress-label').textContent =
-                        `Learning how you write… ${pct}%`;
+                        `Finding the You… ${pct}%`;
                 }
             } else if (evt.stage === 'vocab' && evt.done) {
                 document.getElementById('vocab-fill').style.width = '100%';
                 document.getElementById('vocab-progress-label').textContent = 'Vocabulary complete.';
                 document.getElementById('step-vocab-progress').querySelector('.progress-label')
                     .classList.add('done');
-                renderVocab(evt.vocab, evt.vocabSize);
+                // Grid was streamed live; just lock in the final count. If streaming
+                // never ran (older backend), fall back to a bulk render.
+                if (vocabGridEl && vocabGridEl.childElementCount > 0) {
+                    updateVocabCount(evt.vocabSize);
+                } else {
+                    renderVocab(evt.vocab, evt.vocabSize);
+                }
                 renderTraining(evt.trainTokens, evt.params);
             }
         }
 
+        // ---- Live vocab: render the known base tokens, then stream merges on top ----
+        let vocabGridEl = null;
+        let vocabScrollPending = false;
+
+        function updateVocabCount(n) {
+            document.getElementById('vocab-summary').textContent =
+                `${userName}GPT will have these ${n.toLocaleString()} token possibilities`;
+        }
+
+        function startVocabStream(base, vocabSize) {
+            // Build the grid immediately (so streamed merge tokens aren't dropped), but
+            // reveal it a beat after the emojis have appeared — the token bank comes second.
+            vocabGridEl = document.getElementById('vocab-grid');
+            vocabGridEl.innerHTML = '';
+            const frag = document.createDocumentFragment();
+            for (const [id, token, kind] of base) {
+                const chip = document.createElement('span');
+                chip.className = 'vocab-chip ' + kind;
+                chip.textContent = displayToken(token, kind);
+                chip.title = `#${id} · ${kind}`;
+                frag.appendChild(chip);
+            }
+            vocabGridEl.appendChild(frag);
+            updateVocabCount(base.length);
+            setTimeout(() => showStep('step-vocab'), 900);
+        }
+
+        function appendVocabToken(id, token) {
+            if (!vocabGridEl) return;
+            const chip = document.createElement('span');
+            chip.className = 'vocab-chip merge streamed';
+            chip.textContent = displayToken(token, 'merge');
+            chip.title = `#${id} · merge`;
+            vocabGridEl.appendChild(chip);
+            updateVocabCount(id + 1);   // ids are contiguous, so id+1 == vocab size so far
+            if (!vocabScrollPending) {
+                vocabScrollPending = true;
+                requestAnimationFrame(() => {
+                    vocabScrollPending = false;
+                    if (vocabGridEl) vocabGridEl.scrollTop = vocabGridEl.scrollHeight;
+                });
+            }
+        }
+
         function renderEmojis(emojis, total) {
-            const step = showStep('step-emojis');
+            showStep('step-emojis');
             const grid = document.getElementById('emoji-grid');
             const sub = document.getElementById('emoji-sub');
             sub.textContent = total > emojis.length
                 ? `top ${emojis.length} of ${total.toLocaleString()}`
                 : `${total} unique`;
             grid.innerHTML = '';
-            emojis.forEach(([glyph, count], i) => {
+
+            // Two explicit rows in one contiguous descending order: reading top row L→R
+            // then bottom row L→R goes most-used → least-used. The shorter row is on top
+            // (so top-LEFT is the single most-used emoji) and the fuller row on the bottom.
+            const n = emojis.length;
+            const topCount = Math.floor(n * 0.45);   // shorter row, on top
+            const top = emojis.slice(0, topCount);        // most frequent — top-left first
+            const bottom = emojis.slice(topCount);        // the rest — fuller bottom row
+
+            const makeCell = ([glyph, count], delayIndex) => {
                 const cell = document.createElement('div');
                 cell.className = 'emoji-cell';
-                cell.style.animationDelay = (i * 0.03) + 's';
+                cell.style.animationDelay = (delayIndex * 0.13) + 's';
                 cell.innerHTML =
                     `<span class="emoji-glyph">${escapeHtml(glyph)}</span>` +
                     `<span class="emoji-count">${count.toLocaleString()}</span>`;
-                grid.appendChild(cell);
-            });
+                return cell;
+            };
+            const makeRow = (items, startIndex) => {
+                const row = document.createElement('div');
+                row.className = 'emoji-row';
+                items.forEach((e, j) => row.appendChild(makeCell(e, startIndex + j)));
+                return row;
+            };
+            // DOM + reveal order both follow rank: top row (most-used) first, then bottom.
+            grid.appendChild(makeRow(top, 0));
+            grid.appendChild(makeRow(bottom, topCount));
         }
 
         function renderVocab(vocab, vocabSize) {
             showStep('step-vocab');
             document.getElementById('vocab-summary').textContent =
-                `${vocabSize.toLocaleString()} tokens`;
+                `${userName}GPT will have these ${vocabSize.toLocaleString()} token possibilities`;
             const grid = document.getElementById('vocab-grid');
             grid.innerHTML = '';
             const frag = document.createDocumentFragment();
@@ -1814,30 +2053,81 @@
         }
 
         // Training section: dataset size (encoded tokens) + recommended model size.
+        // Training starts automatically — there's no "Train" button; the section reveals
+        // and then kicks off on its own.
         function renderTraining(trainTokens, params) {
             document.getElementById('train-tokens').textContent =
                 trainTokens != null ? `${trainTokens.toLocaleString()} tokens` : '—';
             const millions = (params / 1e6).toFixed(1);
             document.getElementById('train-params').textContent = `~${millions}M params`;
+            document.getElementById('train-h1').textContent = `Training ${userName}GPT`;
+            // Reveal the training page (it was unavailable until vocab finished), then a
+            // beat later glide down to it — each screen-height is its own page.
+            document.getElementById('page-train').hidden = false;
+            showStep('train-h1');
             showStep('step-train');
+            setTimeout(() => {
+                document.getElementById('page-train').scrollIntoView({ behavior: 'smooth', block: 'start' });
+                setTimeout(startTraining, 650);   // begin once we've arrived
+            }, 1000);
+        }
+
+        const trainLabel = () => `Train ${userName}GPT`;
+
+        function showTrainError(message, detail) {
+            const box = document.getElementById('train-error');
+            document.getElementById('train-error-head').textContent =
+                '⚠️ Something went wrong — ' + (message || 'training failed to start');
+            const d = document.getElementById('train-error-detail');
+            d.textContent = detail || '';
+            d.hidden = !detail;
+            box.hidden = false;
+        }
+        function hideTrainError() {
+            document.getElementById('train-error').hidden = true;
         }
 
         // ---- Model training: a background run watched via a resumable stream ----
-        // Training runs server-side independent of this connection; we watch a
-        // reconnectable event stream, so a network blip never interrupts training.
+        // Training runs server-side; we watch a reconnectable event stream, so a transient
+        // network blip resumes rather than interrupting. Closing the window, however, stops
+        // the run (see the beforeunload beacon below).
         let lossData = [];
+        let trainTotalSteps = 0;   // total steps — the loss curve x-axis, aligned to the bar
         let trainController = null;
         let trainEventsSeen = 0;   // events consumed — reconnect resumes from here
         let trainingActive = false;
+        let watching = false;      // single-flight guard: only one stream watcher at a time
 
+        // NOTE: we intentionally do NOT stop training on unload. A reload fires the same
+        // unload event as a close, so a beacon here killed training on every refresh — the
+        // silent "crash". Training is decoupled from the browser and survives reloads; use
+        // the Stop button to end it deliberately.
+
+        // The only training button is the Stop/status control that appears once training
+        // is running (there's no manual "Train" button — training auto-starts).
         function setTrainButton(text, handler, disabled) {
             const btn = document.getElementById('train-btn');
+            btn.hidden = false;
             btn.textContent = text;
             btn.disabled = !!disabled;
             btn.onclick = handler;
         }
 
+        // The Advanced-panel hyperparameters, gathered as an overrides object.
+        const ADV_KEYS = ['training_steps','batch_size','learning_rate','min_learning_rate',
+            'warmup_steps','weight_decay','loader'];
+        function collectTrainParams() {
+            const params = {};
+            for (const k of ADV_KEYS) {
+                const el = document.getElementById('adv-' + k);
+                if (el && el.value !== '') params[k] = el.value;
+            }
+            return params;
+        }
+
         async function startTraining() {
+            if (trainingActive) return;   // guard against a double auto-start
+            hideTrainError();
             document.getElementById('train-live').hidden = false;
             document.getElementById('train-progress-label').textContent = 'Starting…';
             lossData = [];
@@ -1848,14 +2138,15 @@
                 const res = await fetch('/api/pipeline/train', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: '{}'
+                    body: JSON.stringify(collectTrainParams())
                 });
                 const j = await res.json();
                 if (!res.ok || j.error) throw new Error(j.error || 'Failed to start training');
             } catch (err) {
                 trainingActive = false;
-                showBuildError(err.message);
-                setTrainButton('Begin Training', startTraining, false);
+                document.getElementById('train-live').hidden = true;
+                showTrainError(err.message);
+                setTrainButton(trainLabel(), startTraining, false);
                 return;
             }
             watchTraining();
@@ -1864,6 +2155,8 @@
         // Open (or re-open) the progress stream, resuming from the last event seen.
         // Auto-reconnects on a dropped connection while training is still active.
         async function watchTraining() {
+            if (watching) return;   // never run two overlapping watchers (would double reconnects)
+            watching = true;
             trainController = new AbortController();
             try {
                 const response = await fetch('/api/pipeline/train/stream?from=' + trainEventsSeen, {
@@ -1888,10 +2181,12 @@
                 }
                 // Stream closed cleanly. If training is still active, the run isn't
                 // finished — reconnect and resume.
-                if (trainingActive) setTimeout(watchTraining, 800);
+                watching = false;
+                if (trainingActive) setTimeout(watchTraining, 250);
             } catch (err) {
+                watching = false;
                 if (err.name === 'AbortError') return;  // user stopped
-                if (trainingActive) setTimeout(watchTraining, 1200);  // blip — resume
+                if (trainingActive) setTimeout(watchTraining, 400);  // blip — resume
             }
         }
 
@@ -1902,18 +2197,20 @@
             fetch('/api/pipeline/train/stop', { method: 'POST' }).finally(() => {
                 const label = document.getElementById('train-progress-label');
                 label.textContent = (label.textContent || '') + ' · stopped';
-                setTrainButton('Begin Training', startTraining, false);
+                setTrainButton(trainLabel(), startTraining, false);
             });
         }
 
         function handleTrainEvent(evt) {
             if (evt.error) {
                 trainingActive = false;
-                showBuildError(evt.error, evt.detail);
-                setTrainButton('Begin Training', startTraining, false);
+                document.getElementById('train-live').hidden = true;
+                showTrainError(evt.error, evt.detail);
+                setTrainButton(trainLabel(), startTraining, false);
                 return;
             }
             if (evt.stage !== 'train') return;
+            if (evt.totalSteps) trainTotalSteps = evt.totalSteps;   // fixes the loss curve x-axis
             if (evt.done) {
                 trainingActive = false;
                 document.getElementById('train-fill').style.width = '100%';
@@ -1925,7 +2222,7 @@
             }
             if (evt.stopped) {
                 trainingActive = false;
-                setTrainButton('Begin Training', startTraining, false);
+                setTrainButton(trainLabel(), startTraining, false);
                 return;
             }
             if (typeof evt.step === 'number') {
@@ -1939,142 +2236,60 @@
             }
         }
 
+        // Sleek loss curve. Its x-axis spans 0…totalSteps (same as the progress bar above),
+        // so the line is drawn along the bar's progress. Labels live in HTML (see .loss-cur /
+        // .loss-yaxis) so the stretched SVG never distorts text.
+        const LOSS_YMAX = 9;   // fixed y-axis (0…9): cross-entropy starts ~ln(vocab)≈9 and falls
         function drawLossGraph() {
             const svg = document.getElementById('loss-graph');
-            const W = 600, H = 220, pad = 30;
+            const W = 1040, H = 110, padY = 8;
             svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
             svg.setAttribute('preserveAspectRatio', 'none');
-            if (lossData.length < 2) return;
-            svg.hidden = false;
-            const steps = lossData.map(d => d.step);
-            const losses = lossData.map(d => d.loss);
-            const minStep = steps[0], maxStep = steps[steps.length - 1];
-            const maxLoss = Math.max(...losses), minLoss = Math.min(...losses);
-            const sx = s => pad + ((s - minStep) / (maxStep - minStep || 1)) * (W - 2 * pad);
-            const sy = l => (H - pad) - ((l - minLoss) / (maxLoss - minLoss || 1)) * (H - 2 * pad);
+            if (lossData.length < 1) return;
+            const total = trainTotalSteps || lossData[lossData.length - 1].step || 1;
+            const sx = s => (s / total) * W;                                 // 0…total → 0…W (aligns w/ bar)
+            const sy = l => padY + (1 - Math.max(0, Math.min(1, l / LOSS_YMAX))) * (H - 2 * padY);
             const pts = lossData.map(d => `${sx(d.step).toFixed(1)},${sy(d.loss).toFixed(1)}`).join(' ');
             svg.innerHTML =
-                `<polyline class="loss-line" points="${pts}"/>` +
-                `<text x="${pad}" y="18">loss ${losses[losses.length - 1].toFixed(3)}</text>` +
-                `<text x="${W - pad}" y="${H - 10}" text-anchor="end">step ${maxStep.toLocaleString()}</text>`;
+                `<line class="loss-axis" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/>` +
+                (lossData.length > 1 ? `<polyline class="loss-line" points="${pts}"/>` : '');
+
+            // HTML labels (undistorted): current loss + the fixed y-range.
+            const cur = lossData[lossData.length - 1].loss;
+            document.getElementById('loss-cur').textContent = `loss ${cur.toFixed(3)}`;
+            document.getElementById('loss-ymax').textContent = LOSS_YMAX;
+            document.getElementById('loss-ymin').textContent = '0';
         }
 
         // ===================== Talk to your model =====================
-        // When training finishes, a phone slides in at the bottom. It loads the
-        // freshly-trained checkpoint on the server, then streams an iMessage-style
-        // conversation from the existing /api/generate SSE endpoint.
-        let chatHistory = '';                 // server-format running transcript
-        const chatSessionId = 'you-build';
-        let chatBusy = false;
-
+        // When training finishes, the *real* homepage chat — the full iPhone with its
+        // checkpoint manager, click-a-message→ThemRL, everything — is embedded inline
+        // via an <iframe src="/?embed=phone">. We first bring the freshly-trained
+        // checkpoint online so the embedded page's autostart + /api/generate use it.
         async function revealPhone() {
-            // Brand the phone with the user's name, then slide it in.
-            document.getElementById('phone-contact').textContent = `${userName}GPT`;
-            document.getElementById('phone-avatar').textContent = (userName[0] || 'Y').toUpperCase();
-            showStep('step-chat');
-            document.getElementById('step-chat').scrollIntoView({ behavior: 'smooth', block: 'center' });
-            // Bring the model online. Until it's ready, keep the composer locked
-            // and show a typing indicator so the phone feels alive.
-            document.getElementById('chat-send').disabled = true;
-            showChatTyping();
             try {
                 const res = await fetch('/api/pipeline/activate-model', { method: 'POST' });
                 const j = await res.json();
                 if (!res.ok || j.error) throw new Error(j.error || 'Could not load the model');
             } catch (err) {
-                hideChatTyping();
-                addChatBubble('⚠️ ' + err.message, 'me');
+                showBuildError('Could not load your model', err.message);
                 return;
             }
-            // Let the persona open the conversation in its own voice (typing indicator
-            // stays up until the first token arrives).
-            chatBusy = true;
-            await streamModel({ auto_start: true, session_id: chatSessionId, history: '' });
-            chatBusy = false;
-            document.getElementById('chat-send').disabled = false;
-            document.getElementById('chat-input').focus();
+            // Model is live — load the embedded phone (it loads empty in embed mode and
+            // waits for the user to send the first message) and slide it into view.
+            document.getElementById('phone-frame').src = '/?embed=phone';
+            showStep('step-chat');
+            // The phone fits within the training page — just make sure the page is framed.
+            document.getElementById('page-train').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
-        function addChatBubble(text, who) {
-            const thread = document.getElementById('chat-thread');
-            const bubble = document.createElement('div');
-            bubble.className = 'chat-bubble ' + who;
-            bubble.textContent = text;
-            thread.appendChild(bubble);
-            thread.scrollTop = thread.scrollHeight;
-            return bubble;
-        }
-
-        function showChatTyping() {
-            if (document.getElementById('chat-typing')) return;
-            const thread = document.getElementById('chat-thread');
-            const t = document.createElement('div');
-            t.className = 'chat-typing';
-            t.id = 'chat-typing';
-            t.innerHTML = '<span></span><span></span><span></span>';
-            thread.appendChild(t);
-            thread.scrollTop = thread.scrollHeight;
-        }
-        function hideChatTyping() {
-            const t = document.getElementById('chat-typing');
-            if (t) t.remove();
-        }
-
-        // Stream one turn from /api/generate, rendering the model's replies (the
-        // persona) on the left. Shared by the auto-start opener and each user turn.
-        async function streamModel(body) {
-            showChatTyping();
-            try {
-                const response = await fetch('/api/generate', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body)
-                });
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const parts = buffer.split('\n\n');
-                    buffer = parts.pop();
-                    for (const part of parts) {
-                        const line = part.trim();
-                        if (!line.startsWith('data: ')) continue;
-                        const evt = JSON.parse(line.slice(6));
-                        if (evt.error) { hideChatTyping(); addChatBubble('⚠️ ' + evt.error, 'me'); continue; }
-                        if (evt.done) { chatHistory = evt.history || chatHistory; continue; }
-                        // Skip reaction/control tokens (e.g. <|Loved|>); render real replies.
-                        const r = evt.response || '';
-                        if (r.startsWith('<|') && r.endsWith('|>')) continue;
-                        if (r.trim()) { hideChatTyping(); addChatBubble(r, 'me'); }
-                    }
-                }
-            } catch (err) {
-                addChatBubble('⚠️ ' + err.message, 'me');
-            } finally {
-                hideChatTyping();
+        // The embedded phone can't open ThemRL itself (a window.open from inside the iframe
+        // is blocked as a popup), so it posts us the URL and we open the tab at top level.
+        window.addEventListener('message', (e) => {
+            if (e.origin !== window.location.origin) return;
+            if (e.data && e.data.type === 'open-themrl' && e.data.url) {
+                window.open(e.data.url, '_blank');
             }
-        }
-
-        async function sendChat() {
-            if (chatBusy) return;
-            const input = document.getElementById('chat-input');
-            const message = input.value.trim();
-            if (!message) return;
-            input.value = '';
-            chatBusy = true;
-            document.getElementById('chat-send').disabled = true;
-            addChatBubble(message, 'them');   // the tester (outside party) is "Them"
-            await streamModel({ message, session_id: chatSessionId, history: chatHistory });
-            chatBusy = false;
-            document.getElementById('chat-send').disabled = false;
-            input.focus();
-        }
-
-        document.getElementById('chat-input').addEventListener('keydown', e => {
-            if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
         });
 
         // Make control/whitespace tokens legible in the vocab grid.

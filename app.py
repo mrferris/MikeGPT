@@ -1289,6 +1289,7 @@ _ARCH = {"d_model": 256, "d_ff": 1344, "num_layers": 4}
 
 # Encoded training data (uint16 .npy) the model trains on.
 ENCODED_DIR = "data/encoded"
+TRAIN_LOG_PATH = "data/last_train.log"   # full output of the most recent training run (for crash diagnosis)
 TRAIN_NPY_PATH = os.path.join(ENCODED_DIR, "train.npy")
 
 # Training run config (current MikeGPT architecture; tunable). d_model/d_ff/layers
@@ -1296,8 +1297,19 @@ TRAIN_NPY_PATH = os.path.join(ENCODED_DIR, "train.npy")
 TRAIN_NUM_HEADS = 4
 TRAIN_CONTEXT_LENGTH = 256
 TRAIN_BATCH_SIZE = 32
-TRAIN_STEPS = 2000
-TRAIN_DEVICE = "mps"
+TRAIN_STEPS = 1600
+
+
+def _training_device():
+    """Pick the training device: Apple-Silicon GPU (mps) if available, else cpu."""
+    try:
+        import torch
+
+        if torch.backends.mps.is_available():
+            return "mps"
+    except Exception:  # noqa: BLE001 — torch missing/old: fall back to cpu
+        pass
+    return "cpu"
 
 
 def write_conversations_to_file(contacts, output_file, conversation_starts):
@@ -1417,10 +1429,30 @@ def pipeline_build_vocab():
             #    multiprocessing.Pool). Encoding writes data/encoded/train.npy — the
             #    uint16 array the model trains on.
             yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training'})}\n\n"
+
+            # Emit the KNOWN base tokens up front (10 specials + my emojis + 256 bytes)
+            # so the UI can render them immediately and then stream the merges on top —
+            # the vocabulary visibly builds up, no bulk re-render at the end.
+            base_specials = [
+                "<|endoftext|>", "<|Me|>", "<|Them|>", "<|ConversationStart|>",
+                "<|Loved|>", "<|Liked|>", "<|Laughed at|>", "<|Disliked|>",
+                "<|Questioned|>", "<|Emphasized|>",
+            ]
+            base = [[i, t, "special"] for i, t in enumerate(base_specials)]
+            for j, (e, _c) in enumerate(mine):
+                base.append([10 + j, e, "emoji"])
+            byte0 = 10 + emoji_count
+            for b in range(256):
+                base.append([byte0 + b, bytes([b]).decode("utf-8", errors="replace"), "byte"])
+            yield f"data: {json.dumps({'stage': 'vocab', 'status': 'base', 'base': base, 'vocabSize': VOCAB_SIZE})}\n\n"
+
             os.makedirs("vocab", exist_ok=True)
             proc = subprocess.Popen(
                 [
                     sys.executable,
+                    "-u",  # unbuffered: stream the encode-phase prints live (they don't
+                           # self-flush like the BPE progress does), so the ~6s "Encoding"
+                           # step actually shows instead of arriving all at once at exit.
                     "tokenization.py",
                     TRAIN_DATASET_PATH,
                     "--vocab-size",
@@ -1448,6 +1480,15 @@ def pipeline_build_vocab():
                     try:
                         _, _, done, total = line.split()
                         yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'merges': int(done), 'maxMerges': int(total)})}\n\n"
+                    except ValueError:
+                        pass
+                elif line.startswith("TOKEN "):
+                    # A newly-created merge token — stream it so the UI reveals the
+                    # vocabulary building up live.
+                    try:
+                        _, tid, tok_hex = line.split()
+                        token = bytes.fromhex(tok_hex).decode("utf-8", errors="replace")
+                        yield f"data: {json.dumps({'stage': 'vocab', 'status': 'training', 'token': token, 'id': int(tid)})}\n\n"
                     except ValueError:
                         pass
                 elif line.startswith("Encoding "):
@@ -1535,13 +1576,21 @@ class TrainingRun:
         """Return (events_from_start, done) once there's something new or the run ends."""
         with self._cond:
             while start >= len(self.events) and not self.done:
-                self._cond.wait(timeout=10)
+                self._cond.wait(timeout=2)
                 break  # wake to emit a heartbeat, then the caller re-snapshots
             return self.events[start:], (self.done and start + len(self.events[start:]) >= len(self.events))
 
     def read_loop(self):
         output_tail = []
+        # Tee the full subprocess output to a file so a genuine crash is captured with its
+        # traceback (the SSE buffer only keeps terminal events; this keeps everything).
+        try:
+            logf = open(TRAIN_LOG_PATH, "w", buffering=1)
+        except Exception:
+            logf = None
         for line in self.proc.stdout:
+            if logf is not None:
+                logf.write(line)
             line = line.strip()
             if not line:
                 continue
@@ -1564,14 +1613,17 @@ class TrainingRun:
                 except (ValueError, IndexError):
                     pass
         self.proc.wait()
+        if logf is not None:
+            logf.close()
         rc = self.proc.returncode
         if rc == 0:
             self._append({"stage": "train", "done": True}, done=True)
-        elif rc in (-15, -9):  # SIGTERM / SIGKILL — user stopped it
+        elif rc in (-15, -9):  # SIGTERM / SIGKILL — user stopped it (or the OS killed it)
             self._append({"stage": "train", "stopped": True}, done=True)
         else:
             detail = "\n".join(output_tail[-15:])
-            print(f"[pipeline] training failed (exit {rc}):\n{detail}", file=sys.stderr)
+            print(f"[pipeline] training failed (exit {rc}); full log at {TRAIN_LOG_PATH}:\n{detail}",
+                  file=sys.stderr)
             self._append({"error": f"Training failed (exit {rc})", "detail": detail}, done=True)
 
     def stop(self):
@@ -1606,31 +1658,71 @@ def pipeline_train():
     if _training_run is not None and not _training_run.done:
         return jsonify({"error": "A training run is already in progress."}), 409
 
+    # Overridable hyperparameters (the Advanced panel). Only knobs that are safe to
+    # change right now are exposed — architecture stays fixed so the trained model can
+    # still load into the chat preview. Blank/missing → train_model.py's own default.
+    data = request.get_json(silent=True) or {}
+    # numeric knob -> (CLI flag, default). None default => omit (let train_model decide).
+    NUMERIC = {
+        "training_steps": ("--training-steps", TRAIN_STEPS),
+        "batch_size": ("--batch-size", TRAIN_BATCH_SIZE),
+        "learning_rate": ("--learning-rate", None),
+        "min_learning_rate": ("--min-learning-rate", None),
+        "warmup_steps": ("--warmup-steps", None),
+        "weight_decay": ("--weight-decay", None),
+    }
+    # enum knob -> (CLI flag, allowed values, default)
+    ENUM = {
+        "loader": ("--loader", {"plain", "conversation"}, "plain"),
+    }
+
+    extra = []
+    for key, (flag, default) in NUMERIC.items():
+        val = data.get(key, default)
+        if val is None or val == "":
+            continue
+        try:
+            float(val)
+        except (TypeError, ValueError):
+            return jsonify({"error": f"Invalid value for {key}: {val!r}"}), 400
+        extra += [flag, str(val)]
+    for key, (flag, allowed, default) in ENUM.items():
+        val = data.get(key, default)
+        if val is None or val == "":
+            continue
+        if val not in allowed:
+            return jsonify({"error": f"Invalid {key}: {val!r}"}), 400
+        extra += [flag, str(val)]
+
+    try:
+        total_steps = int(float(data.get("training_steps") or TRAIN_STEPS))
+    except (TypeError, ValueError):
+        total_steps = TRAIN_STEPS
+
     cmd = [
-        sys.executable, "train_model.py",
+        sys.executable, "-u", "train_model.py",   # unbuffered → progress streams steadily
         "--training-data-path", train_npy,
+        # Fixed architecture — must match the app's model so the checkpoint loads.
+        "--vocab-size", str(VOCAB_SIZE),
         "--d-model", str(_ARCH["d_model"]),
         "--d-ff", str(_ARCH["d_ff"]),
         "--num-layers", str(_ARCH["num_layers"]),
         "--num-heads", str(TRAIN_NUM_HEADS),
         "--context-length", str(TRAIN_CONTEXT_LENGTH),
-        "--vocab-size", str(VOCAB_SIZE),
-        "--batch-size", str(TRAIN_BATCH_SIZE),
-        "--training-steps", str(TRAIN_STEPS),
-        "--device", TRAIN_DEVICE,
+        "--device", _training_device(),          # mps if available, else cpu (never cuda)
         "--run-name", "yougpt",
-        "--mfu-interval", str(TRAIN_STEPS + 1),  # skip MFU (avoids accelerator sync issues)
+        "--mfu-interval", str(total_steps + 1),   # skip MFU (avoids accelerator sync issues)
         "--disable-wandb", "--disable-tensorboard", "--progress-stdout",
-    ]
+    ] + extra
     proc = subprocess.Popen(
         cmd, cwd=artisinal_dir,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     run = TrainingRun(proc)
-    run._append({"stage": "train", "status": "starting", "totalSteps": TRAIN_STEPS})
+    run._append({"stage": "train", "status": "starting", "totalSteps": total_steps})
     threading.Thread(target=run.read_loop, daemon=True).start()
     _training_run = run
-    return jsonify({"started": True, "totalSteps": TRAIN_STEPS})
+    return jsonify({"started": True, "totalSteps": total_steps})
 
 
 @app.route("/api/pipeline/train/stream", methods=["GET"])
@@ -1659,7 +1751,12 @@ def pipeline_train_stream():
             if run.done and idx >= len(run.events):
                 break
 
-    return Response(stream_with_context(stream()), mimetype="text/event-stream")
+    return Response(
+        stream_with_context(stream()),
+        mimetype="text/event-stream",
+        # Discourage any buffering of the event stream so progress arrives steadily.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.route("/api/pipeline/train/stop", methods=["POST"])

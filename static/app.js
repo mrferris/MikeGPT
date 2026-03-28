@@ -12,8 +12,12 @@ let cycleHistory = '';
 let cycleTokenIds = [];           // Running token IDs for current generation cycle
 let messageTokenIdSnapshots = []; // Parallel to messageHistorySnapshots
 
-// Auto-start mode: if true, MikeGPT sends the first message
-let mikeStartsFirst = true;
+// True when running inside the YouGPT build-flow iframe (?embed=phone sets .embed on <html>).
+const IS_EMBED = document.documentElement.classList.contains('embed');
+
+// Auto-start mode: the persona sends the first message on the standalone homepage, but in
+// the embedded YouGPT phone the user starts the conversation, so the chat loads empty.
+let mikeStartsFirst = !IS_EMBED;
 
 
 // Update time in status bar
@@ -77,9 +81,17 @@ function addMessage(text, isUser, tokenIds) {
             // Skip the first token ID (the <|Me|> separator) since it's part of the prompt
             const responseTokenIds = msgTokenIds.slice(1);
 
-            window.open('/mike-rl?prompt=' + encodeURIComponent(historySnapshot) +
+            const url = '/mike-rl?prompt=' + encodeURIComponent(historySnapshot) +
                 '&token_ids=' + encodeURIComponent(responseTokenIds.join(',')) +
-                '&bad_text=' + encodeURIComponent(msgText), '_blank');
+                '&bad_text=' + encodeURIComponent(msgText);
+
+            // In embed mode a window.open('_blank') from inside the iframe is treated as a
+            // popup and blocked, so ask the parent (you.html) to open the tab for us.
+            if (IS_EMBED && window.parent !== window) {
+                window.parent.postMessage({ type: 'open-themrl', url }, window.location.origin);
+            } else {
+                window.open(url, '_blank');
+            }
         });
     }
 
@@ -555,7 +567,7 @@ function showCheckpointScreen() {
 function hideCheckpointScreen() {
     document.getElementById('checkpoint-screen').classList.remove('visible');
     document.getElementById('chat-screen').style.display = 'flex';
-    document.getElementById('header-title').textContent = 'MikeGPT';
+    document.getElementById('header-title').textContent = window.APP_NAME || 'MikeGPT';
     document.querySelector('.phone-container').classList.remove('checkpoint-visible');
 }
 

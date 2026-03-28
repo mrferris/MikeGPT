@@ -169,8 +169,17 @@ def generate_vocab(
     def _report(done: int, total: int) -> None:
         print(f"PROGRESS merges {done} {total}", flush=True)
 
+    # Stream each merge token as it's created (hex-encoded so newlines/unicode survive
+    # the pipe) so callers can reveal the vocabulary building up live.
+    def _report_token(tid: int, tok: bytes) -> None:
+        print(f"TOKEN {tid} {tok.hex()}", flush=True)
+
     vocab, merges = train_bpe(
-        input_path, vocab_size, special_tokens, progress_callback=_report
+        input_path,
+        vocab_size,
+        special_tokens,
+        progress_callback=_report,
+        token_callback=_report_token,
     )
 
     print(f"Trained vocabulary size: {len(vocab)}")
