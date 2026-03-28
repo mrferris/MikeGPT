@@ -211,7 +211,9 @@ def list_checkpoints():
     """List available model checkpoints."""
     from model import Model
 
-    checkpoints = Model.list_checkpoints()
+    # The per-step yougpt checkpoints (named <Name>GPT_step_N) come first — these are what
+    # the emulator-band phones switch between — then any legacy .pt checkpoints.
+    checkpoints = _yougpt_step_checkpoints() + Model.list_checkpoints()
     # Add current checkpoint info
     current = model.current_checkpoint if model else None
     return jsonify({"checkpoints": checkpoints, "current": current})
@@ -220,6 +222,7 @@ def list_checkpoints():
 @app.route("/api/switch-model", methods=["POST"])
 def switch_model():
     """Hot-swap to a different checkpoint."""
+    global model
     from pathlib import Path
 
     data = request.json
@@ -228,7 +231,16 @@ def switch_model():
     if not checkpoint_path or not Path(checkpoint_path).exists():
         return jsonify({"error": "Invalid checkpoint path"}), 400
 
-    model.reload_checkpoint(checkpoint_path)
+    # yougpt step checkpoints ({model,optimizer,iteration}) load via artisinal-lm's
+    # load_checkpoint (model-only) — the same proven path activate-model uses. reload_checkpoint's
+    # raw torch.load + GRPO-optimizer restore is only valid for the legacy .pt GRPO format.
+    if os.path.basename(checkpoint_path).startswith("checkpoint_step_"):
+        try:
+            model = Model(checkpoint_path=checkpoint_path)
+        except Exception as e:  # noqa: BLE001 — surface the real reason to the UI
+            return jsonify({"error": f"Could not load checkpoint: {e}"}), 500
+    else:
+        model.reload_checkpoint(checkpoint_path)
     return jsonify({"success": True, "loaded": checkpoint_path})
 
 
@@ -1596,22 +1608,29 @@ class TrainingRun:
                 continue
             output_tail.append(line)
             del output_tail[:-40]
-            marker = line.find("PROGRESS step ")
-            if marker != -1:
-                parts = line[marker:].split()
-                try:
+            if "PROGRESS step " in line:
+                # Tolerant parse: a torch/MPS warning merged into this line (stderr is folded
+                # into stdout) must not corrupt or drop the step. The regex ignores any
+                # leading/trailing text around the numbers.
+                m = re.search(
+                    r"PROGRESS step (\d+) (\d+) loss ([-\d.eE+]+)(?: val ([-\d.eE+]+))?",
+                    line,
+                )
+                if m:
                     evt = {
                         "stage": "train",
                         "status": "training",
-                        "step": int(parts[2]),
-                        "totalSteps": int(parts[3]),
-                        "loss": float(parts[5]),
+                        "step": int(m.group(1)),
+                        "totalSteps": int(m.group(2)),
+                        "loss": float(m.group(3)),
                     }
-                    if "val" in parts:
-                        evt["valLoss"] = float(parts[parts.index("val") + 1])
+                    if m.group(4) is not None:
+                        evt["valLoss"] = float(m.group(4))
                     self._append(evt)
-                except (ValueError, IndexError):
-                    pass
+                else:
+                    # Never silently drop a progress line — surface it so a new failure mode
+                    # is diagnosable (the full raw line is already teed to TRAIN_LOG_PATH).
+                    print(f"[pipeline] unparseable PROGRESS line: {line!r}", file=sys.stderr)
         self.proc.wait()
         if logf is not None:
             logf.close()
@@ -1639,6 +1658,19 @@ class TrainingRun:
 _training_run = None
 
 
+def _artisinal_dir():
+    """
+    Path to the artisinal-lm repo. Prefers the sibling checkout (`../artisinal-lm`, the dev
+    layout) and falls back to a repo-local `./artisinal-lm` (the git submodule used by fresh
+    `git clone --recursive` installs). Sibling-first means this machine's behavior is unchanged.
+    """
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+    sibling = os.path.join(os.path.dirname(repo_dir), "artisinal-lm")
+    if os.path.isdir(sibling):
+        return sibling
+    return os.path.join(repo_dir, "artisinal-lm")
+
+
 @app.route("/api/pipeline/train", methods=["POST"])
 def pipeline_train():
     """
@@ -1648,11 +1680,11 @@ def pipeline_train():
     """
     global _training_run
     repo_dir = os.path.dirname(os.path.abspath(__file__))
-    artisinal_dir = os.path.join(os.path.dirname(repo_dir), "artisinal-lm")
+    artisinal_dir = _artisinal_dir()
     train_npy = os.path.join(repo_dir, TRAIN_NPY_PATH)
 
     if not os.path.exists(os.path.join(artisinal_dir, "train_model.py")):
-        return jsonify({"error": "artisinal-lm not found next to this repo (expected ../artisinal-lm/train_model.py)"}), 400
+        return jsonify({"error": "artisinal-lm not found (expected ../artisinal-lm or a ./artisinal-lm submodule with train_model.py)"}), 400
     if not os.path.exists(train_npy):
         return jsonify({"error": "No encoded training data. Build the vocabulary first."}), 400
     if _training_run is not None and not _training_run.done:
@@ -1711,6 +1743,7 @@ def pipeline_train():
         "--context-length", str(TRAIN_CONTEXT_LENGTH),
         "--device", _training_device(),          # mps if available, else cpu (never cuda)
         "--run-name", "yougpt",
+        "--checkpoint-interval", "200",           # save every 200 steps → 8 checkpoints (the 8 phones)
         "--mfu-interval", str(total_steps + 1),   # skip MFU (avoids accelerator sync issues)
         "--disable-wandb", "--disable-tensorboard", "--progress-stdout",
     ] + extra
@@ -1776,8 +1809,7 @@ def _latest_yougpt_checkpoint():
     Training writes to ../artisinal-lm/checkpoints/yougpt-<time>/checkpoint_step_N.
     Pick the newest run directory, then its highest-numbered step within it.
     """
-    repo_dir = os.path.dirname(os.path.abspath(__file__))
-    ckpt_root = os.path.join(os.path.dirname(repo_dir), "artisinal-lm", "checkpoints")
+    ckpt_root = os.path.join(_artisinal_dir(), "checkpoints")
     if not os.path.isdir(ckpt_root):
         return None
     run_dirs = [
@@ -1799,6 +1831,44 @@ def _latest_yougpt_checkpoint():
         return None
     _, best = max(steps, key=lambda s: s[0])
     return os.path.join(latest_run, best)
+
+
+def _yougpt_step_checkpoints():
+    """
+    All step checkpoints from the most recent yougpt run, named for the switcher as
+    "<Name>GPT_step_<N>" (Name = the onboarded first name). These are what the 8 phones
+    can be switched between during the demo. Sorted by step ascending.
+    """
+    from config import app_name
+
+    ckpt_root = os.path.join(_artisinal_dir(), "checkpoints")
+    if not os.path.isdir(ckpt_root):
+        return []
+    run_dirs = [
+        os.path.join(ckpt_root, d)
+        for d in os.listdir(ckpt_root)
+        if d.startswith("yougpt-") and os.path.isdir(os.path.join(ckpt_root, d))
+    ]
+    if not run_dirs:
+        return []
+    latest_run = max(run_dirs, key=os.path.getmtime)
+    name = app_name()
+    out = []
+    for f in os.listdir(latest_run):
+        if not f.startswith("checkpoint_step_"):
+            continue
+        try:
+            step = int(f.rsplit("_", 1)[1])
+        except ValueError:
+            continue
+        path = os.path.join(latest_run, f)
+        out.append({
+            "name": f"{name}_step_{step}",
+            "path": path,
+            "step": step,
+            "modified": os.path.getmtime(path),
+        })
+    return sorted(out, key=lambda c: c["step"])
 
 
 @app.route("/api/pipeline/activate-model", methods=["POST"])

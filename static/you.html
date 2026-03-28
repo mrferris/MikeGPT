@@ -49,7 +49,9 @@
             justify-content: center;
             gap: 56px;
         }
-        /* After launch, the hero collapses to the top and the wordmark is a title. */
+        /* After launch, the hero collapses to the top and the wordmark is a title.
+           Less top padding than the onboarding screen so the risen title sits higher. */
+        .screen.launched { padding-top: 14px; }
         .screen.launched .stage {
             flex: 0 0 auto;
             justify-content: flex-start;
@@ -673,11 +675,15 @@
             margin: 0 auto;
             max-height: 46vh;
             overflow: auto;
+            /* Still scrolls (user + auto as tokens stream in) — just hide the scrollbar. */
+            scrollbar-width: none;          /* Firefox */
+            -ms-overflow-style: none;       /* old Edge */
             padding: 18px;
             border: 1px solid var(--panel-border);
             border-radius: 16px;
             text-align: left;
         }
+        .vocab-grid::-webkit-scrollbar { display: none; }   /* Chrome / Safari */
         .vocab-chip {
             font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
             font-size: 12px;
@@ -719,14 +725,14 @@
         /* progress bar + loss curve share the same x (time) axis; the loss box is a bit
            wider than the bar (its padded inner plot area lines up under the bar). */
         .train-plot { width: 100%; display: flex; flex-direction: column; align-items: center; margin-top: 22px; }
-        /* progress bar 1040; loss box is wider (1120) but its padded inner plot area is also
-           1040, so the curve stays lined up under the bar. */
+        /* progress bar 1040; loss box is wider (1240) but its padded inner plot area is still
+           1040 (100px padding each side), so the curve stays lined up under the bar. */
         .progress-track.train-progress { width: 1040px; max-width: 94vw; }
         .loss-box {
             position: relative;
-            width: 1120px; max-width: 96vw;
+            width: 1240px; max-width: 96vw;
             margin: 16px auto 0;
-            padding: 16px 40px;
+            padding: 16px 100px;
             border: 1px solid var(--panel-border);
             border-radius: 14px;
             background: var(--bg);
@@ -734,16 +740,17 @@
         .loss-graph { display: block; width: 100%; height: 110px; }
         .loss-line { fill: none; stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
         .loss-axis { stroke: var(--row-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-        .loss-cur { position: absolute; top: 12px; right: 40px; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+        .loss-cur { position: absolute; top: 12px; right: 100px; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
         .loss-yaxis { position: absolute; left: 12px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
         .loss-ymax { top: 14px; }
         .loss-ymin { bottom: 14px; }
 
-        /* Reserved band (per-checkpoint iPhone emulators, built later): takes whatever
-           height is left on the page; the phone inside shrinks to fit — the page never
-           overflows. */
+        /* Band of per-checkpoint iPhone emulators: takes whatever height is left on the
+           page. Starts empty; a new phone is appended every 200 steps (up to 8), filling
+           left→right. No border, spans almost the whole screen. JS sizes each phone so all
+           8 fit both across and within the band height (see layoutPhones/fitPhone). */
         .train-emulators { width: 100%; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; margin-top: 14px; }
-        .train-emulators #step-chat { height: 100%; width: 100%; display: flex; align-items: center; justify-content: center; }
+        .phone-row { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; height: 100%; }
 
         /* Advanced training params (collapsible) */
         .adv { flex: 1 1 0; max-width: none; margin: 0; text-align: left; border: 1px solid var(--panel-border); border-radius: 14px; padding: 0 16px; }
@@ -761,29 +768,27 @@
         .adv-note { font-size: 12px; color: var(--sub); padding: 0 0 14px; line-height: 1.5; }
 
         /* phone — the real homepage chat (checkpoint manager, click-to-MikeRL, all of
-           it) embedded in a device frame via <iframe src="/?embed=phone">. */
-        #step-chat { display: flex; justify-content: center; }
+           it) embedded in a device frame via <iframe src="/?embed=phone">. Width/height are
+           set by JS (layoutPhones) so 8 fit; the iframe renders at a fixed 360-wide logical
+           viewport and is transform-scaled down to the frame (see fitPhone) — that's what
+           makes the content proportionally shrink instead of overflowing/scrolling. */
         .phone {
             box-sizing: border-box;
-            /* Fills the leftover height of the training page (the band), capped at 740px,
-               width following the aspect ratio — so the whole device fits with no overflow. */
-            height: 100%;
-            max-height: 740px;
-            aspect-ratio: 360 / 740;
-            width: auto;
             flex: 0 0 auto;
-            background: #0A0A0A; border-radius: 52px; padding: 11px;
-            box-shadow: 0 30px 70px rgba(10, 10, 10, 0.28), 0 0 0 2px rgba(10, 10, 10, 0.9) inset;
+            background: #0A0A0A; border-radius: 40px; padding: 8px;
+            box-shadow: 0 22px 50px rgba(10, 10, 10, 0.24), 0 0 0 2px rgba(10, 10, 10, 0.9) inset;
         }
-        /* Wrapper clips the iframe's square content corners to the screen radius —
-           browsers don't reliably clip an iframe's own content to its border-radius,
-           but overflow:hidden on a normal element always does. */
+        /* Wrapper clips the iframe's square content corners to the screen radius and hides
+           the down-scaled iframe's overflow, so the whole phone can never be dragged. */
         .phone-screen-clip {
-            width: 100%; height: 100%; border-radius: 42px;
+            position: relative;
+            width: 100%; height: 100%; border-radius: 32px;
             overflow: hidden; background: var(--bg);
         }
         .phone-frame {
-            width: 100%; height: 100%; display: block; border: none; background: var(--bg);
+            position: absolute; top: 0; left: 0;
+            display: block; border: none; background: var(--bg);
+            transform-origin: top left;   /* width/height + transform:scale set by fitPhone */
         }
 
         /* error block — surfaces the actual failure detail so it's diagnosable */
@@ -924,16 +929,10 @@
                 </div>
             </div>
 
-            <!-- reserved band (≥45%): iPhone emulators per checkpoint (built later).
-                 Always present so it holds the space; the phone inside reveals on completion. -->
+            <!-- iPhone emulator band (≥45%): starts empty; a phone is appended every 200
+                 training steps (up to 8), each running its checkpoint. Built by JS. -->
             <div class="train-emulators">
-                <div class="build-step" id="step-chat" hidden>
-                    <div class="phone">
-                        <div class="phone-screen-clip">
-                            <iframe class="phone-frame" id="phone-frame" title="Chat with your model"></iframe>
-                        </div>
-                    </div>
-                </div>
+                <div class="phone-row" id="phone-row"></div>
             </div>
         </section>
 
@@ -1924,10 +1923,12 @@
             } else if (evt.stage === 'vocab' && typeof evt.token === 'string') {
                 appendVocabToken(evt.id, evt.token);
             } else if (evt.stage === 'vocab' && evt.status === 'encoding') {
-                // Vocab is done; the subprocess is now encoding the dataset into it (no
-                // separate label — the vocab box stays as the bottom of this page).
+                // Vocab merges are done; the subprocess is now encoding the dataset into the
+                // new vocab. Show that live so the ~6s wait before the training page isn't
+                // dead air. It settles to "Vocabulary complete." on the `done` event below.
                 document.getElementById('vocab-fill').style.width = '100%';
-                document.getElementById('vocab-progress-label').textContent = 'Vocabulary complete.';
+                document.getElementById('vocab-progress-label').textContent =
+                    'Vocabulary complete, encoding dataset…';
                 document.getElementById('vocab-progress-label').classList.add('done');
             } else if (evt.stage === 'vocab' && evt.status === 'training') {
                 const step = document.getElementById('step-vocab-progress');
@@ -2217,7 +2218,8 @@
                 document.getElementById('train-progress-label').textContent =
                     (document.getElementById('train-progress-label').textContent || '') + ' · complete';
                 setTrainButton('Training complete', null, true);
-                revealPhone();
+                maybeMountPhones(trainTotalSteps || 1600);   // ensure all 8 are present
+                activateModel();                              // bring final checkpoint online to chat
                 return;
             }
             if (evt.stopped) {
@@ -2233,6 +2235,7 @@
                 document.getElementById('train-progress-label').textContent = label;
                 lossData.push({ step: evt.step, loss: evt.loss });
                 drawLossGraph();
+                maybeMountPhones(evt.step);
             }
         }
 
@@ -2261,12 +2264,84 @@
             document.getElementById('loss-ymin').textContent = '0';
         }
 
-        // ===================== Talk to your model =====================
-        // When training finishes, the *real* homepage chat — the full iPhone with its
-        // checkpoint manager, click-a-message→ThemRL, everything — is embedded inline
-        // via an <iframe src="/?embed=phone">. We first bring the freshly-trained
-        // checkpoint online so the embedded page's autostart + /api/generate use it.
-        async function revealPhone() {
+        // ===================== Talk to your model — the emulator band =====================
+        // A new iPhone is added to the band every 200 training steps (8 total). Each is the
+        // *real* homepage chat (checkpoint manager, click-a-message→ThemRL, all of it) embedded
+        // via <iframe src="/?embed=phone">. Once mounted a phone is NEVER refreshed, so it
+        // keeps its own conversation. Post-training, switch a phone to a specific checkpoint
+        // (named <Name>GPT_step_N) via its top-left checkpoint manager.
+        const PHONE_STEPS = [200, 400, 600, 800, 1000, 1200, 1400, 1600];
+        const PHONE_ASPECT = 360 / 740;   // logical phone: 360 wide × 740 tall
+        const PHONE_GAP = 14;
+        const mountedPhoneSteps = new Set();
+
+        // Render the iframe at a fixed 360-wide logical viewport, then transform-scale it to
+        // fill its (much smaller) device frame. This is what makes the chat shrink
+        // proportionally instead of overflowing and dragging the whole phone.
+        function fitPhone(phoneEl) {
+            const clip = phoneEl.querySelector('.phone-screen-clip');
+            const frame = phoneEl.querySelector('.phone-frame');
+            if (!clip || !frame) return;
+            const w = clip.clientWidth, h = clip.clientHeight;
+            if (!w || !h) return;
+            const scale = w / 360;
+            frame.style.width = '360px';
+            frame.style.height = (h / scale) + 'px';   // logical height fills the frame exactly
+            frame.style.transform = `scale(${scale})`;
+        }
+
+        // Size mounted phones as BIG as possible: fill the band height, shrinking only enough
+        // that the phones currently mounted fit across the band width. So a couple of phones
+        // fill the whole height; they get smaller as the row fills toward 8.
+        function layoutPhones() {
+            const band = document.querySelector('.train-emulators');
+            const row = document.getElementById('phone-row');
+            if (!band || !row) return;
+            const phones = row.querySelectorAll('.phone');
+            if (!phones.length) return;
+            const n = phones.length;
+            const bandW = band.clientWidth;
+            const bandH = band.clientHeight;
+            const wByHeight = bandH * PHONE_ASPECT;                  // fill the full band height
+            const wByWidth = (bandW - PHONE_GAP * (n - 1)) / n;      // fit the N currently mounted
+            const w = Math.max(60, Math.min(wByHeight, wByWidth));
+            phones.forEach(p => {
+                p.style.width = w + 'px';
+                p.style.height = (w / PHONE_ASPECT) + 'px';
+                fitPhone(p);
+            });
+        }
+        window.addEventListener('resize', layoutPhones);
+
+        function mountPhone(step) {
+            if (mountedPhoneSteps.has(step)) return;
+            mountedPhoneSteps.add(step);
+            const row = document.getElementById('phone-row');
+            if (!row) return;
+            const phone = document.createElement('div');
+            phone.className = 'phone';
+            phone.dataset.step = String(step);
+            phone.innerHTML =
+                '<div class="phone-screen-clip">' +
+                '<iframe class="phone-frame" title="ThemGPT at step ' + step + '" src="/?embed=phone"></iframe>' +
+                '</div>';
+            row.appendChild(phone);
+            layoutPhones();
+            // This step's checkpoint just saved → bring a model online so the phones can chat
+            // (the server boots model-less; without this /api/generate hits a None model).
+            activateModelQuietly();
+        }
+
+        // Mount a phone for every 200-step boundary reached so far (idempotent).
+        function maybeMountPhones(step) {
+            for (const s of PHONE_STEPS) {
+                if (step >= s) mountPhone(s);
+            }
+        }
+
+        // Bring the latest checkpoint online (loud version) — used on training completion so a
+        // failure surfaces. Scrolls the training page into frame.
+        async function activateModel() {
             try {
                 const res = await fetch('/api/pipeline/activate-model', { method: 'POST' });
                 const j = await res.json();
@@ -2275,12 +2350,23 @@
                 showBuildError('Could not load your model', err.message);
                 return;
             }
-            // Model is live — load the embedded phone (it loads empty in embed mode and
-            // waits for the user to send the first message) and slide it into view.
-            document.getElementById('phone-frame').src = '/?embed=phone';
-            showStep('step-chat');
-            // The phone fits within the training page — just make sure the page is framed.
             document.getElementById('page-train').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        // Quiet version: fire-and-forget as each checkpoint saves during training so the global
+        // model advances to the newest checkpoint and the phones can chat. Single-flight (a
+        // checkpoint load is heavy) and silent if the checkpoint isn't on disk yet.
+        let _modelActivating = false;
+        async function activateModelQuietly() {
+            if (_modelActivating) return;
+            _modelActivating = true;
+            try {
+                await fetch('/api/pipeline/activate-model', { method: 'POST' });
+            } catch (e) {
+                /* checkpoint may not be flushed yet; the next mount/done will catch up */
+            } finally {
+                _modelActivating = false;
+            }
         }
 
         // The embedded phone can't open ThemRL itself (a window.open from inside the iframe

@@ -11,8 +11,10 @@ import re
 from collections import Counter
 import os
 
-# Add artisinal-lm to path
-sys.path.append(str(Path(__file__).resolve().parents[1] / "artisinal-lm"))
+# Add artisinal-lm to path — sibling checkout (dev) or repo-local submodule (fresh clone).
+_art_sibling = Path(__file__).resolve().parents[1] / "artisinal-lm"
+_art_local = Path(__file__).resolve().parent / "artisinal-lm"
+sys.path.append(str(_art_sibling if _art_sibling.is_dir() else _art_local))
 
 from lm.tokenization.bpe import train_bpe, Tokenizer
 
