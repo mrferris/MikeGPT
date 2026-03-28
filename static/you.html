@@ -950,6 +950,12 @@
         // clipped at the top.
         if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
+        // Never show a bfcache-restored (frozen) copy of this page — the browser would
+        // otherwise restore the post-intro DOM (name already shown, field revealed) without
+        // re-running the script, skipping the "You…GPT" intro. Force a fresh load so the
+        // intro animation always plays.
+        window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
         // ===================== Onboarding =====================
         const screen = document.getElementById('screen');
         const stage = document.getElementById('stage');

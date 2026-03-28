@@ -87,7 +87,10 @@ html.embed, .embed body { height: 100%; overflow: hidden; overscroll-behavior: n
 .embed .profile-panel { display: none; }
 /* No status/time bar in the embedded emulator — keeps the header pinned to the top. */
 .embed .status-bar { display: none; }
-.embed .page-layout { min-height: 100vh; }
+/* Zero the mobile tab-bar clearance (padding-top:48px from the responsive rules): the tab
+   bar is hidden in embed, so that padding would otherwise show as a band of body background
+   at the top and push the whole phone down (and its bottom off-screen). */
+.embed .page-layout { min-height: 100vh; padding-top: 0; }
 .embed .phone-panel { padding: 0; }
 .embed .phone-container {
     width: 100%;

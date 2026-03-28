@@ -716,7 +716,14 @@ def index():
 
 @app.route("/you")
 def you():
-    return send_from_directory("static", "you.html")
+    # Never cache this page (disk cache OR bfcache), so typing the URL / revisiting always
+    # loads it fresh and replays the "You…GPT" intro animation — even when you can't
+    # hard-refresh (e.g. a typed-URL navigation).
+    resp = send_from_directory("static", "you.html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp
 
 
 @app.route("/mike-rl")

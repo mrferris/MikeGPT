@@ -58,7 +58,7 @@
     </div>
 
     <div id="game-container">
-        <div class="title">MikeRL</div>
+        <div class="title"><span class="brand-rl">MikeRL</span></div>
 
         <div class="rl-method-toggle" id="rl-method-toggle">
             <button class="rl-method-btn active" id="pair-btn" onclick="setRLMethod('pair')">Pair</button>
@@ -162,12 +162,12 @@
     <!-- Welcome Modals -->
     <div class="mikerl-modal hidden" id="pair-welcome">
         <div class="mikerl-modal-box">
-            <p>MikeRL allows you to explore the token tree and align MikeGPT's behavior:</p>
+            <p><span class="brand-rl">MikeRL</span> allows you to explore the token tree and align <span class="brand-gpt">MikeGPT</span>'s behavior:</p>
             <ul>
-                <li><b>Left/right axis:</b> MikeGPT's ranked probability for each possible next token in the sequence.</li>
+                <li><b>Left/right axis:</b> <span class="brand-gpt">MikeGPT</span>'s ranked probability for each possible next token in the sequence.</li>
                 <li><b>Depth axis:</b> the probabilities of tokens further along the sequence, and how those shift as you change the current token.</li>
             </ul>
-            <p>Once you've found a path you like and one you don't, label them and run a training step. MikeGPT will update to favor the good path.</p>
+            <p>Once you've found a path you like and one you don't, label them and run a training step. <span class="brand-gpt">MikeGPT</span> will update to favor the good path.</p>
             <button class="mikerl-modal-btn" onclick="dismissModal('pair-welcome', 'mikerl_pair_seen')">Got it</button>
         </div>
     </div>
@@ -187,5 +187,19 @@
     <script src="js/drive-training.js"></script>
     <script src="js/drive-grpo.js"></script>
     <script src="js/drive-events.js"></script>
+    <script>
+        // Name-brand the RL tool from the user's config: "<Name>RL" for the tool and
+        // "<Name>GPT" for the model (falls back to the hardcoded Mike* if config is absent).
+        fetch('/api/config')
+            .then(r => r.json())
+            .then(cfg => {
+                const gpt = cfg && cfg.app_name ? cfg.app_name : 'MikeGPT';   // "<Name>GPT"
+                const rl = gpt.endsWith('GPT') ? gpt.slice(0, -3) + 'RL' : 'MikeRL';  // "<Name>RL"
+                document.title = rl;
+                document.querySelectorAll('.brand-rl').forEach(el => el.textContent = rl);
+                document.querySelectorAll('.brand-gpt').forEach(el => el.textContent = gpt);
+            })
+            .catch(() => { /* keep the default MikeRL/MikeGPT text */ });
+    </script>
 </body>
 </html>
