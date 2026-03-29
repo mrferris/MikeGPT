@@ -789,6 +789,104 @@ THEM_PATTERN = "<|Them|>"
 PRINTABLE = set(string.printable)
 
 
+# Where a Finder-made snapshot of the Messages DB lives. The snapshot is a frozen
+# read-only copy (deleted once training finishes) so the macOS-protected live
+# chat.db never has to be readable by the terminal at all.
+DB_COPY_DIR = os.path.abspath(os.path.join("data", "imessage_snapshot"))
+DB_COPY_PATH = os.path.join(DB_COPY_DIR, "chat.db")
+
+
+def _db_access_problem():
+    """None if any configured chat.db is readable, else a dict describing why:
+    {"error": "messages_access", ...} when macOS TCC is denying reads, or
+    {"error": "db_missing", ...} when the file genuinely isn't there."""
+    # A snapshot (Finder-copied or manually dragged in) counts as a source until
+    # training completes and deletes it.
+    if os.path.exists(DB_COPY_PATH) and DB_COPY_PATH not in DB_PATHS:
+        DB_PATHS.append(DB_COPY_PATH)
+    denied, missing = [], []
+    for db_path in DB_PATHS:
+        try:
+            with open(db_path, "rb") as f:
+                f.read(16)  # SQLite header — enough to prove readability
+            return None
+        except PermissionError:
+            denied.append(db_path)
+        except FileNotFoundError:
+            # Without Full Disk Access, TCC hides ~/Library/Messages entirely
+            # (stat -> EPERM -> "not found"); chat.db exists on any Mac that has
+            # ever opened Messages, so a "missing" default path is really a denial.
+            if sys.platform == "darwin" and "/Library/Messages/" in db_path:
+                denied.append(db_path)
+            else:
+                missing.append(db_path)
+        except OSError:
+            denied.append(db_path)
+    if denied:
+        return {"error": "messages_access", "paths": denied}
+    return {"error": "db_missing", "paths": missing}
+
+
+def _finder_copy_messages_db():
+    """Ask Finder — which can always read ~/Library/Messages — to duplicate chat.db
+    (plus -wal/-shm if present) into DB_COPY_DIR. Only needs a one-click Automation
+    permission ("Terminal would like to control Finder"): no Full Disk Access, no
+    settings pane, no terminal relaunch. Blocks until the user answers the dialog."""
+    src = os.path.expanduser("~/Library/Messages")
+    files = ["chat.db", "chat.db-wal", "chat.db-shm"]
+    os.makedirs(DB_COPY_DIR, exist_ok=True)
+    file_list = ", ".join(f'"{os.path.join(src, n)}"' for n in files)
+    script = f'''
+    tell application "Finder"
+        repeat with f in {{{file_list}}}
+            try
+                duplicate (POSIX file (f as string) as alias) to (POSIX file "{DB_COPY_DIR}" as alias) with replacing
+            end try
+        end repeat
+    end tell
+    '''
+    try:
+        r = subprocess.run(["osascript", "-e", script],
+                           capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "timeout": True}
+    except Exception as e:
+        print(f"[data] Finder copy failed to run: {e}", file=sys.stderr)
+        return {"ok": False}
+    if r.returncode == 0 and os.path.exists(DB_COPY_PATH):
+        if DB_COPY_PATH not in DB_PATHS:
+            DB_PATHS.append(DB_COPY_PATH)
+        return {"ok": True}
+    # -1743 = the user clicked "Don't Allow" (now or previously — the denial is
+    # remembered), which osascript reports without ever showing a dialog again.
+    denied = "-1743" in (r.stderr or "")
+    if not denied:
+        print(f"[data] Finder copy failed: {(r.stderr or '').strip()}", file=sys.stderr)
+    return {"ok": False, "denied": denied}
+
+
+def _cleanup_db_snapshot():
+    """Delete the Messages snapshot — an unprotected copy of someone's entire
+    message history shouldn't outlive the training run that needed it."""
+    if DB_COPY_PATH in DB_PATHS:
+        DB_PATHS.remove(DB_COPY_PATH)
+    for name in ("chat.db", "chat.db-wal", "chat.db-shm"):
+        try:
+            os.remove(os.path.join(DB_COPY_DIR, name))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[data] could not remove snapshot {name}: {e}", file=sys.stderr)
+
+
+def _connect_db(db_path):
+    """Open a Messages DB for reading; the snapshot additionally gets
+    immutable=1 since it's a frozen copy nothing else will ever write to."""
+    if os.path.abspath(db_path) == DB_COPY_PATH:
+        return sqlite3.connect(f"file:{DB_COPY_PATH}?mode=ro&immutable=1", uri=True)
+    return sqlite3.connect(db_path)
+
+
 # Running tally of messages whose attributedBody couldn't be parsed. Callers snapshot
 # this before/after a scan and report a single summary line instead of per-message spam.
 _attributed_skip_count = 0
@@ -935,7 +1033,7 @@ def _collect_messages_by_contact(wanted_contacts):
             continue
 
         try:
-            conn = sqlite3.connect(db_path)
+            conn = _connect_db(db_path)
             cursor = conn.cursor()
 
             # Get all 1-on-1 chat IDs
@@ -1100,7 +1198,7 @@ def get_conversation_data():
             continue
 
         try:
-            conn = sqlite3.connect(db_path)
+            conn = _connect_db(db_path)
             cursor = conn.cursor()
 
             # Try to connect to Contacts database for names first
@@ -1286,7 +1384,28 @@ def get_conversation_data():
 @app.route("/api/data/conversations", methods=["GET"])
 def data_conversations():
     """List 1-on-1 iMessage conversations with metadata (for the data view)."""
+    problem = _db_access_problem()
+    if problem:
+        return jsonify(problem), 403
     return jsonify(get_conversation_data())
+
+
+@app.route("/api/data/copy-messages-db", methods=["POST"])
+def copy_messages_db_route():
+    """Snapshot ~/Library/Messages via Finder. Blocks until the user answers the
+    one-time "Terminal would like to control Finder" dialog."""
+    if _db_access_problem() is None:
+        return jsonify({"ok": True, "already": True})
+    return jsonify(_finder_copy_messages_db())
+
+
+@app.route("/api/data/open-snapshot-folder", methods=["POST"])
+def open_snapshot_folder_route():
+    """Open the snapshot folder in Finder for the manual drag-in fallback."""
+    os.makedirs(DB_COPY_DIR, exist_ok=True)
+    if sys.platform == "darwin":
+        subprocess.run(["open", DB_COPY_DIR], check=False)
+    return jsonify({"opened": True})
 
 
 @app.route("/api/data/conversation/<path:contact_id>", methods=["GET"])
@@ -1651,6 +1770,10 @@ class TrainingRun:
             print(f"[pipeline] training failed (exit {rc}); full log at {TRAIN_LOG_PATH}:\n{detail}",
                   file=sys.stderr)
             self._append({"error": f"Training failed (exit {rc})", "detail": detail}, done=True)
+        # The run is over either way; don't leave a copy of the user's entire
+        # message history sitting on disk. (A re-run just re-copies silently —
+        # the Automation permission is remembered.)
+        _cleanup_db_snapshot()
 
     def stop(self):
         if self.proc.poll() is None:

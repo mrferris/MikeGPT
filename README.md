@@ -47,6 +47,14 @@ MikeRL is an interactive token tree explorer for reinforcement learning. Navigat
 
 **Group mode**: Generate 8 diverse responses, rank them, and train. Broader learning signal across many outputs at once.
 
+## Messages access & privacy
+
+Everything runs locally — your messages never leave your machine.
+
+macOS protects `~/Library/Messages`, so a fresh terminal usually can't read `chat.db` directly. Instead of asking for Full Disk Access, the app asks Finder (which can always read it) to copy the database into `data/imessage_snapshot/`. That triggers a single inline **"Terminal would like to control Finder"** dialog — one click, takes effect immediately, no settings pane, no terminal relaunch. The permission is scoped: it's "this terminal can tell Finder to do things," not blanket disk access. The snapshot is opened read-only and deleted automatically when training finishes.
+
+If you'd rather have zero dialogs across repeated runs, granting your terminal Full Disk Access in System Settings → Privacy & Security works too (that route requires relaunching the terminal once).
+
 ## Data Dashboard
 
 Extract and curate iMessage training data:

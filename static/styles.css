@@ -70,6 +70,20 @@ body {
     margin-bottom: 0;
 }
 
+.profile-code {
+    margin-top: 28px;
+    padding: 14px 18px;
+    background: #EDE6DD;
+    border: 1px solid #c4b8ab;
+    border-radius: 10px;
+    font-family: 'SF Mono', Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #1a1a1a;
+    white-space: pre;
+    overflow-x: auto;
+}
+
 .phone-panel {
     flex: 1;
     display: flex;
