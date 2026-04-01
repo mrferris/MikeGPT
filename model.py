@@ -1,12 +1,44 @@
 import os
 from pathlib import Path
 from lm.model.model import TransformerLM, TrainableModel
-from lm.training.utils.checkpointing import load_checkpoint
+from lm.training.utils.checkpointing import load_checkpoint, read_checkpoint_meta
 from lm.tokenization.bpe import Tokenizer
 import torch
 import torch.nn.functional as F
 
-_silent_tokens = [2316, 1902, 3548, 1467, 5722, 2382]
+VOCAB_DIR = "vocab"
+
+
+def _latest_archived_vocab():
+    """Newest content-addressed vocab pair (vocab/<sha>.json + .pkl), or None."""
+    import glob
+
+    pairs = [
+        f for f in glob.glob(os.path.join(VOCAB_DIR, "*.json"))
+        if os.path.exists(f[:-5] + ".pkl")
+    ]
+    if not pairs:
+        return None
+    newest = max(pairs, key=os.path.getmtime)
+    return newest, newest[:-5] + ".pkl"
+
+
+def _resolve_vocab(meta, label):
+    """Prefer the checkpoint's own content-addressed vocab (vocab/<sha>.json +
+    .pkl). If that isn't on disk (legacy/orphaned checkpoint), fall back to the
+    latest archived vocab so the model still loads — output may be off until a
+    retrain gives a clean match. Raises only if no vocab exists at all."""
+    sha = (meta or {}).get("vocab_sha256")
+    if sha:
+        vocab_json, merges_pkl = os.path.join(VOCAB_DIR, f"{sha}.json"), os.path.join(VOCAB_DIR, f"{sha}.pkl")
+        if os.path.exists(vocab_json) and os.path.exists(merges_pkl):
+            return vocab_json, merges_pkl
+    fallback = _latest_archived_vocab()
+    if fallback:
+        print(f"⚠️  {label}: exact vocab unavailable; loading against the latest "
+              f"archived vocab ({os.path.basename(fallback[0])[:12]}). Retrain for a clean match.")
+        return fallback
+    raise ValueError(f"{label}: no vocab available. Rebuild the vocabulary.")
 
 
 def _checkpoints_dir() -> Path:
@@ -42,58 +74,18 @@ class Model:
             .eval()
         )
 
+        self.vocab_size = vocab_size
+        vocab_json_path, merges_path = _resolve_vocab(
+            read_checkpoint_meta(checkpoint_path),
+            os.path.basename(str(checkpoint_path)),
+        )
         load_checkpoint(
             checkpoint_path,
             self.model,
         )
 
         self.trainable_model = TrainableModel(model=self.model)
-
-        # Load vocab to extract emojis
-        import json
-
-        with open(f"vocab/mikegpt_vocab_{vocab_size}.json") as f:
-            vocab_json = json.load(f)
-
-        # Extract emoji special tokens. They occupy the ids right after the 10 core +
-        # reaction tokens, up to the first single-byte token (the start of the 256-byte
-        # block). Detecting the boundary — rather than hardcoding 10..282 — means the
-        # emoji count can vary (e.g. only-my-emojis vocabs) without misreading byte
-        # tokens as emojis.
-        byte_start = None
-        for token_id in range(10, vocab_size):
-            entry = vocab_json.get(str(token_id))
-            if entry is None:
-                continue
-            if len(bytes.fromhex(entry)) == 1:  # first raw byte token
-                byte_start = token_id
-                break
-
-        emojis = []
-        for token_id in range(10, byte_start if byte_start is not None else 10):
-            hex_bytes = vocab_json[str(token_id)]
-            emoji = bytes.fromhex(hex_bytes).decode("utf-8", errors="replace")
-            emojis.append(emoji)
-
-        # Define special tokens (core + reactions + emojis)
-        special_tokens = [
-            "<|endoftext|>",
-            "<|Me|>",
-            "<|Them|>",
-            "<|ConversationStart|>",
-            "<|Loved|>",
-            "<|Liked|>",
-            "<|Laughed at|>",
-            "<|Disliked|>",
-            "<|Questioned|>",
-            "<|Emphasized|>",
-        ] + emojis
-
-        self.tokenizer = Tokenizer.from_files(
-            f"vocab/mikegpt_vocab_{vocab_size}.json",
-            f"vocab/mikegpt_merges_{vocab_size}.pkl",
-            special_tokens=special_tokens,
-        )
+        self._build_tokenizer(vocab_json_path, merges_path)
 
         self.current_tokens = None  # running token buffer on device
 
@@ -111,6 +103,46 @@ class Model:
         self._gen_kv_cache = None  # running KV cache for incremental chat decode
         self._primed_logits = (
             None  # stored logits from prime(), used by first next_token()
+        )
+
+    def _build_tokenizer(self, vocab_json_path, merges_path):
+        """Build self.tokenizer from a content-addressed vocab. Emojis occupy the
+        ids after the 10 core+reaction tokens up to the first single-byte token."""
+        import json
+
+        with open(vocab_json_path) as f:
+            vocab_json = json.load(f)
+
+        byte_start = None
+        for token_id in range(10, self.vocab_size):
+            entry = vocab_json.get(str(token_id))
+            if entry is None:
+                continue
+            if len(bytes.fromhex(entry)) == 1:
+                byte_start = token_id
+                break
+
+        emojis = []
+        for token_id in range(10, byte_start if byte_start is not None else 10):
+            emojis.append(
+                bytes.fromhex(vocab_json[str(token_id)]).decode("utf-8", errors="replace")
+            )
+
+        special_tokens = [
+            "<|endoftext|>",
+            "<|Me|>",
+            "<|Them|>",
+            "<|ConversationStart|>",
+            "<|Loved|>",
+            "<|Liked|>",
+            "<|Laughed at|>",
+            "<|Disliked|>",
+            "<|Questioned|>",
+            "<|Emphasized|>",
+        ] + emojis
+
+        self.tokenizer = Tokenizer.from_files(
+            vocab_json_path, merges_path, special_tokens=special_tokens
         )
 
     def save_checkpoint(self, name: str = None) -> str:
@@ -137,12 +169,17 @@ class Model:
     def reload_checkpoint(self, checkpoint_path: str):
         """Hot-swap model weights and optimizer state from a different checkpoint."""
         state = torch.load(checkpoint_path, weights_only=False)
+        vocab_json_path, merges_path = _resolve_vocab(
+            state.get("meta"), os.path.basename(str(checkpoint_path))
+        )
         self.model.load_state_dict(state["model"])
         # Reinitialize trainable model with new weights
         self.trainable_model = TrainableModel(model=self.model)
         # Restore optimizer state if available
         if "optimizer" in state:
             self.trainable_model.grpo_optimizer.load_state_dict(state["optimizer"])
+        # New checkpoint may carry a different vocab — rebuild the tokenizer
+        self._build_tokenizer(vocab_json_path, merges_path)
         # Clear caches
         self._probs_cache = {}
         self._cache_prompt = None
@@ -242,8 +279,6 @@ class Model:
                 last_logits = logits[0, -1] / temperature
 
             last_logits[0] = float("-inf")  # suppress <|endoftext|>
-            last_logits[2316] = float("-inf")
-            last_logits[1902] = float("-inf")
             probs = F.softmax(last_logits, dim=-1)
 
             if use_top_k:
@@ -367,7 +402,6 @@ class Model:
                 logits.gather(1, gather_idx).squeeze(1) / temperature
             )  # [N, vocab_size]
             last_logits[:, 0] = float("-inf")  # suppress <|endoftext|>
-            last_logits[:, _silent_tokens] = float("-inf")
 
             probs = F.softmax(last_logits, dim=-1)  # [N, vocab_size]
             top_probs, top_idx = torch.topk(probs, k=k, dim=-1)  # [N, k] each
@@ -484,7 +518,6 @@ class Model:
                 gather_idx = last_indices.view(-1, 1, 1).expand(-1, 1, logits.size(-1))
                 last_logits = logits.gather(1, gather_idx).squeeze(1) / temperature
                 last_logits[:, 0] = float("-inf")
-                last_logits[:, _silent_tokens] = float("-inf")
 
                 probs = F.softmax(last_logits, dim=-1)
                 sorted_probs, sorted_indices = torch.sort(
@@ -516,7 +549,6 @@ class Model:
                 gather_idx = last_indices.view(-1, 1, 1).expand(-1, 1, logits.size(-1))
                 last_logits = logits.gather(1, gather_idx).squeeze(1) / temperature
                 last_logits[:, 0] = float("-inf")
-                last_logits[:, _silent_tokens] = float("-inf")
 
                 probs = F.softmax(last_logits, dim=-1)
                 sorted_probs, sorted_indices = torch.sort(

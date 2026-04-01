@@ -16,8 +16,10 @@ from model import Model
 import config
 import os
 import argparse
+import hashlib
 import json
 import secrets
+import shutil
 import yaml
 from pathlib import Path
 from datetime import datetime
@@ -779,7 +781,11 @@ DB_PATHS = []
 SELF_ADDRESS = "PUT_YOUR_PHONE_NUMBER_HERE"
 
 REACTION_PATTERNS = re.compile(
-    r"^(Loved|Liked|Laughed at|Disliked|Emphasized) ", re.DOTALL
+    r"^(Loved|Liked|Laughed at|Disliked|Questioned|Emphasized) ", re.DOTALL
+)
+REACTION_REMOVAL_PATTERN = re.compile(
+    r"^Removed an? (heart|like|dislike|laugh|question mark|exclamation|sticker) from ",
+    re.DOTALL,
 )
 URL_PATTERN = re.compile(r"https?://\S+")
 
@@ -1090,6 +1096,8 @@ def _collect_messages_by_contact(wanted_contacts):
                     if not text or not re.search(r"\S", text):
                         continue
                     if URL_PATTERN.search(text):
+                        continue
+                    if REACTION_REMOVAL_PATTERN.match(text.strip()):
                         continue
 
                     # Handle reaction messages
@@ -1419,16 +1427,26 @@ TRAIN_DATASET_PATH = os.path.join(TEXT_DATA_DIR, "imessages_dataset.txt")
 VAL_DATASET_PATH = os.path.join(TEXT_DATA_DIR, "imessages_validation.txt")
 
 # Vocab / model config (mirrors model.py; kept here so the pipeline can size things
-# without importing torch). De-Mike-ifying these into per-user config is a later step.
+# without importing torch).
 VOCAB_SIZE = 8192
-VOCAB_PATH = f"vocab/mikegpt_vocab_{VOCAB_SIZE}.json"
-MERGES_PATH = f"vocab/mikegpt_merges_{VOCAB_SIZE}.pkl"
+VOCAB_DIR = "vocab"
+# Where build-vocab writes before the vocab is content-addressed into vocab/<sha>.json.
+VOCAB_STAGING = f"vocab/staging_vocab_{VOCAB_SIZE}.json"
+MERGES_STAGING = f"vocab/staging_merges_{VOCAB_SIZE}.pkl"
 _ARCH = {"d_model": 256, "d_ff": 1344, "num_layers": 4}
 
 # Encoded training data (uint16 .npy) the model trains on.
 ENCODED_DIR = "data/encoded"
 TRAIN_LOG_PATH = "data/last_train.log"   # full output of the most recent training run (for crash diagnosis)
 TRAIN_NPY_PATH = os.path.join(ENCODED_DIR, "train.npy")
+# Records the sha256 of the vocab that encoded train.npy, so the train step trains
+# against exactly that vocab and the checkpoint's fingerprint matches the data.
+ENCODED_VOCAB_SHA_PATH = os.path.join(ENCODED_DIR, "vocab_sha.txt")
+
+
+def _vocab_paths(sha):
+    """Content-addressed vocab file paths for a given sha256."""
+    return os.path.join(VOCAB_DIR, f"{sha}.json"), os.path.join(VOCAB_DIR, f"{sha}.pkl")
 
 # Training run config (current MikeGPT architecture; tunable). d_model/d_ff/layers
 # live in _ARCH above; these are the run knobs the "Begin Training" step uses.
@@ -1596,9 +1614,9 @@ def pipeline_build_vocab():
                     "--vocab-size",
                     str(VOCAB_SIZE),
                     "--output-vocab",
-                    VOCAB_PATH,
+                    VOCAB_STAGING,
                     "--output-merges",
-                    MERGES_PATH,
+                    MERGES_STAGING,
                     "--encoded-output-dir",
                     ENCODED_DIR,
                 ],
@@ -1647,8 +1665,20 @@ def pipeline_build_vocab():
                 yield f"data: {json.dumps(payload)}\n\n"
                 return
 
+            # Content-address the freshly-built vocab: vocab/<sha>.json + <sha>.pkl,
+            # and record which sha encoded train.npy so the train step matches it.
+            staging_json = os.path.join(repo_dir, VOCAB_STAGING)
+            staging_pkl = os.path.join(repo_dir, MERGES_STAGING)
+            with open(staging_json, "rb") as f:
+                vocab_sha = hashlib.sha256(f.read()).hexdigest()
+            dst_json, dst_pkl = _vocab_paths(vocab_sha)
+            shutil.copyfile(staging_json, os.path.join(repo_dir, dst_json))
+            shutil.copyfile(staging_pkl, os.path.join(repo_dir, dst_pkl))
+            with open(os.path.join(repo_dir, ENCODED_VOCAB_SHA_PATH), "w") as f:
+                f.write(vocab_sha)
+
             # 4) Reveal the full vocab (id order) + computed model size.
-            with open(os.path.join(repo_dir, VOCAB_PATH)) as f:
+            with open(os.path.join(repo_dir, dst_json)) as f:
                 vocab_hex = json.load(f)
             byte_start = 10 + emoji_count  # 4 core + 6 reaction + emojis, then 256 bytes
             byte_end = byte_start + 256
@@ -1820,6 +1850,17 @@ def pipeline_train():
     if _training_run is not None and not _training_run.done:
         return jsonify({"error": "A training run is already in progress."}), 409
 
+    # Train against the exact vocab that encoded train.npy so the checkpoint's
+    # fingerprint matches its data and resolves at inference time.
+    sha_path = os.path.join(repo_dir, ENCODED_VOCAB_SHA_PATH)
+    if not os.path.exists(sha_path):
+        return jsonify({"error": "No vocab fingerprint for the encoded data. Rebuild the vocabulary first."}), 400
+    with open(sha_path) as f:
+        data_vocab_sha = f.read().strip()
+    vocab_json_abs = os.path.join(repo_dir, _vocab_paths(data_vocab_sha)[0])
+    if not os.path.exists(vocab_json_abs):
+        return jsonify({"error": f"Archived vocab {data_vocab_sha[:12]} missing. Rebuild the vocabulary first."}), 400
+
     # Overridable hyperparameters (the Advanced panel). Only knobs that are safe to
     # change right now are exposed — architecture stays fixed so the trained model can
     # still load into the chat preview. Blank/missing → train_model.py's own default.
@@ -1873,6 +1914,7 @@ def pipeline_train():
         "--context-length", str(TRAIN_CONTEXT_LENGTH),
         "--device", _training_device(),          # mps if available, else cpu (never cuda)
         "--run-name", "yougpt",
+        "--vocab-path", vocab_json_abs,  # the vocab that encoded the data; fingerprinted into the checkpoint
         "--checkpoint-interval", "200",           # save every 200 steps → 8 checkpoints (the 8 phones)
         "--mfu-interval", str(total_steps + 1),   # skip MFU (avoids accelerator sync issues)
         "--disable-wandb", "--disable-tensorboard", "--progress-stdout",
@@ -1961,6 +2003,36 @@ def _latest_yougpt_checkpoint():
         return None
     _, best = max(steps, key=lambda s: s[0])
     return os.path.join(latest_run, best)
+
+
+def _latest_loadable_checkpoint():
+    """Newest checkpoint whose content-addressed vocab is present on disk, so it can
+    actually be served. Skips legacy (no-fingerprint) and orphaned-vocab checkpoints."""
+    from lm.training.utils.checkpointing import read_checkpoint_meta
+
+    ckpt_root = os.path.join(_artisinal_dir(), "checkpoints")
+    if not os.path.isdir(ckpt_root):
+        return None
+    run_dirs = sorted(
+        (os.path.join(ckpt_root, d) for d in os.listdir(ckpt_root)
+         if d.startswith("yougpt-") and os.path.isdir(os.path.join(ckpt_root, d))),
+        key=os.path.getmtime, reverse=True,
+    )
+    for run in run_dirs:
+        steps = []
+        for f in os.listdir(run):
+            if f.startswith("checkpoint_step_"):
+                try:
+                    steps.append((int(f.rsplit("_", 1)[1]), f))
+                except ValueError:
+                    continue
+        for _, f in sorted(steps, reverse=True):
+            path = os.path.join(run, f)
+            sha = (read_checkpoint_meta(path) or {}).get("vocab_sha256")
+            if sha and os.path.exists(os.path.join(_vocab_paths(sha)[0])) \
+                    and os.path.exists(os.path.join(_vocab_paths(sha)[1])):
+                return path
+    return None
 
 
 def _yougpt_step_checkpoints():
@@ -2057,12 +2129,17 @@ if __name__ == "__main__":
     print(f"📂 iMessage database(s): {', '.join(DB_PATHS)}")
 
     ADMIN_PASSWORD = args.admin_password
-    if args.checkpoint:
-        model = Model(checkpoint_path=args.checkpoint)
-        print(f"🧠 Model loaded from {args.checkpoint}")
+    checkpoint_to_load = args.checkpoint or _latest_yougpt_checkpoint()
+    if checkpoint_to_load:
+        try:
+            model = Model(checkpoint_path=checkpoint_to_load)
+            print(f"🧠 Model loaded from {checkpoint_to_load}")
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️  Could not load {checkpoint_to_load}: {e}")
+            print("🧠 Booting model-less — run the pipeline to train a checkpoint.")
     else:
         print(
-            "🧠 No --checkpoint given; booting model-less "
+            "🧠 No checkpoint found; booting model-less "
             "(onboarding + data dashboard work; chat is disabled)."
         )
 
